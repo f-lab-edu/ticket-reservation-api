@@ -31,7 +31,9 @@ import com.ticketing.reservation.reservation.service.ReservationExpiryScheduler;
 import com.ticketing.reservation.reservation.service.ReservationService;
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Objects;
@@ -49,6 +51,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
 @SpringBootTest
@@ -825,6 +828,53 @@ class ReservationServiceTest {
   }
 
   @Test
+  @DisplayName("기준 시각을 구할 때 커밋된 만료는 목록 조회에 보이지 않는다")
+  void ignoresExpiryCommittedWhileGettingQueriedAt() {
+    // given
+    Performance expiredPerformance = save(now.minusDays(1), now.plusDays(1), 100, 1);
+    Performance pendingPerformance = save(now.minusDays(1), now.plusDays(1), 100, 1);
+    Reservation expiredReservation =
+        reservationRepository.save(Reservation.create(memberId, expiredPerformance, 1, now));
+    Reservation pendingReservation =
+        reservationRepository.save(Reservation.create(memberId, pendingPerformance, 1, now));
+    LocalDateTime deadline = expiredReservation.getPaymentDeadlineAt();
+    Instant queriedAt = deadline.minus(1, ChronoUnit.MICROS).atZone(clock.getZone()).toInstant();
+    Clock expiresOnTimeRead =
+        new Clock() {
+          @Override
+          public Instant instant() {
+            expireAt(expiredPerformance, deadline);
+            return queriedAt;
+          }
+
+          @Override
+          public ZoneId getZone() {
+            return clock.getZone();
+          }
+
+          @Override
+          public Clock withZone(ZoneId zone) {
+            throw new UnsupportedOperationException();
+          }
+        };
+    ReservationService service =
+        new ReservationService(
+            reservationRepository, performanceRepository, stockLocker, expiresOnTimeRead);
+
+    // when
+    List<ReservationDetail> details = service.getMyReservations(memberId, Set.of());
+
+    // then
+    assertThat(details)
+        .extracting(d -> d.reservation().getId(), ReservationDetail::status)
+        .containsExactly(
+            tuple(pendingReservation.getId(), ReservationStatus.PENDING_PAYMENT),
+            tuple(expiredReservation.getId(), ReservationStatus.PENDING_PAYMENT));
+    assertThat(storedStatusOf(expiredReservation)).isEqualTo(ReservationStatus.EXPIRED);
+    assertThat(storedStatusOf(pendingReservation)).isEqualTo(ReservationStatus.PENDING_PAYMENT);
+  }
+
+  @Test
   @DisplayName("결제 제한 시각이 지난 예약을 상세 조회하면 만료 상태로 반환한다")
   void showsExpiredInDetail() {
     // given
@@ -886,6 +936,15 @@ class ReservationServiceTest {
     stockRepository.save(stock);
     return reservationRepository.save(
         Reservation.create(memberId, performance, quantity, now.minusMinutes(11)));
+  }
+
+  private void expireAt(Performance performance, LocalDateTime expiredAt) {
+    Clock fixed = Clock.fixed(expiredAt.atZone(clock.getZone()).toInstant(), clock.getZone());
+    PerformanceStockLocker locker =
+        new PerformanceStockLocker(stockRepository, overdueReservationExpirer, fixed);
+    TransactionTemplate newTransaction = new TransactionTemplate(transactionManager);
+    newTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+    newTransaction.executeWithoutResult(s -> locker.lockAndExpireOverdue(performance.getId()));
   }
 
   private ReservationStatus storedStatusOf(Reservation reservation) {

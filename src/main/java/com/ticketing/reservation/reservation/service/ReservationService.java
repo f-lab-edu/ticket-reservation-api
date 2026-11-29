@@ -60,11 +60,12 @@ public class ReservationService {
 
   @Transactional(readOnly = true)
   public List<ReservationDetail> getMyReservations(Long memberId, Set<ReservationStatus> statuses) {
+    List<Reservation> all = reservationRepository.findAllByMemberIdOrderByIdDesc(memberId);
     LocalDateTime now = LocalDateTime.now(clock).truncatedTo(ChronoUnit.MICROS);
     List<Reservation> reservations =
         statuses.isEmpty()
-            ? reservationRepository.findAllByMemberIdOrderByIdDesc(memberId)
-            : reservationRepository.findAllByMemberIdAndStatusAt(memberId, statuses, now);
+            ? all
+            : all.stream().filter(r -> statuses.contains(r.statusAt(now))).toList();
     Set<Long> performanceIds =
         reservations.stream().map(Reservation::getPerformanceId).collect(Collectors.toSet());
     Map<Long, Performance> performances =
