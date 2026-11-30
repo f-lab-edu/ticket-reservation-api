@@ -70,7 +70,8 @@ class PerformanceTest {
       LocalDateTime now = PERFORMANCE_AT.plusMinutes(minutesAfterPerformance);
 
       // when
-      Throwable thrown = catchThrowable(() -> update(PERFORMANCE_AT, SALE_PERIOD, false, now));
+      Throwable thrown =
+          catchThrowable(() -> updateSchedule(PERFORMANCE_AT, SALE_PERIOD, false, now));
 
       // then
       assertErrorCode(thrown, ErrorCode.PERFORMANCE_ALREADY_STARTED);
@@ -82,7 +83,7 @@ class PerformanceTest {
       // when
       Throwable thrown =
           catchThrowable(
-              () -> update(PERFORMANCE_AT.plusMinutes(1), SALE_PERIOD, true, ON_SALE_NOW));
+              () -> updateSchedule(PERFORMANCE_AT.plusMinutes(1), SALE_PERIOD, true, ON_SALE_NOW));
 
       // then
       assertErrorCode(thrown, ErrorCode.SCHEDULE_CHANGE_NOT_ALLOWED);
@@ -94,7 +95,8 @@ class PerformanceTest {
       // when
       Throwable thrown =
           catchThrowable(
-              () -> update(PERFORMANCE_AT.plusMinutes(1), SALE_PERIOD, true, PERFORMANCE_AT));
+              () ->
+                  updateSchedule(PERFORMANCE_AT.plusMinutes(1), SALE_PERIOD, true, PERFORMANCE_AT));
 
       // then
       assertErrorCode(thrown, ErrorCode.PERFORMANCE_ALREADY_STARTED);
@@ -107,7 +109,7 @@ class PerformanceTest {
       Throwable thrown =
           catchThrowable(
               () ->
-                  performance.update(
+                  performance.validateUpdate(
                       new PerformanceInfo(
                           "공연", "공연장", PERFORMANCE_AT, 50_000, SALE_START_AT, SALE_START_AT),
                       false,
@@ -124,7 +126,8 @@ class PerformanceTest {
       SalePeriod salePeriod = new SalePeriod(SALE_START_AT.plusMinutes(1), SALE_END_AT);
 
       // when
-      Throwable thrown = catchThrowable(() -> update(PERFORMANCE_AT, salePeriod, true, NOW));
+      Throwable thrown =
+          catchThrowable(() -> updateSchedule(PERFORMANCE_AT, salePeriod, true, NOW));
 
       // then
       assertErrorCode(thrown, ErrorCode.SCHEDULE_CHANGE_NOT_ALLOWED);
@@ -140,7 +143,7 @@ class PerformanceTest {
 
       // when
       Throwable thrown =
-          catchThrowable(() -> update(performanceAt, SALE_PERIOD, false, saleEndedNow));
+          catchThrowable(() -> updateSchedule(performanceAt, SALE_PERIOD, false, saleEndedNow));
 
       // then
       assertErrorCode(thrown, ErrorCode.INVALID_PERFORMANCE_AT);
@@ -156,7 +159,7 @@ class PerformanceTest {
 
       // when
       Throwable thrown =
-          catchThrowable(() -> update(PERFORMANCE_AT, salePeriod, false, ON_SALE_NOW));
+          catchThrowable(() -> updateSchedule(PERFORMANCE_AT, salePeriod, false, ON_SALE_NOW));
 
       // then
       assertErrorCode(thrown, ErrorCode.INVALID_SALE_START_AT);
@@ -172,7 +175,7 @@ class PerformanceTest {
 
       // when
       Throwable thrown =
-          catchThrowable(() -> update(PERFORMANCE_AT, salePeriod, false, ON_SALE_NOW));
+          catchThrowable(() -> updateSchedule(PERFORMANCE_AT, salePeriod, false, ON_SALE_NOW));
 
       // then
       assertErrorCode(thrown, ErrorCode.INVALID_SALE_END_AT);
@@ -185,7 +188,8 @@ class PerformanceTest {
       SalePeriod salePeriod = new SalePeriod(SALE_START_AT, PERFORMANCE_AT);
 
       // when
-      Throwable thrown = catchThrowable(() -> update(PERFORMANCE_AT, salePeriod, false, NOW));
+      Throwable thrown =
+          catchThrowable(() -> updateSchedule(PERFORMANCE_AT, salePeriod, false, NOW));
 
       // then
       assertErrorCode(thrown, ErrorCode.SALE_END_AFTER_PERFORMANCE);
@@ -200,15 +204,16 @@ class PerformanceTest {
 
       // when
       performance.update(
-          new PerformanceInfo(
-              "새 공연",
-              "새 공연장",
-              performanceAt,
-              60_000,
-              salePeriod.saleStartAt(),
-              salePeriod.saleEndAt()),
-          false,
-          NOW);
+          performance.validateUpdate(
+              new PerformanceInfo(
+                  "새 공연",
+                  "새 공연장",
+                  performanceAt,
+                  60_000,
+                  salePeriod.saleStartAt(),
+                  salePeriod.saleEndAt()),
+              false,
+              NOW));
 
       // then
       assertThat(performance.getTitle()).isEqualTo("새 공연");
@@ -227,15 +232,16 @@ class PerformanceTest {
 
       // when
       performance.update(
-          new PerformanceInfo(
-              "새 공연",
-              "새 공연장",
-              PERFORMANCE_AT,
-              60_000,
-              salePeriod.saleStartAt(),
-              salePeriod.saleEndAt()),
-          true,
-          now);
+          performance.validateUpdate(
+              new PerformanceInfo(
+                  "새 공연",
+                  "새 공연장",
+                  PERFORMANCE_AT,
+                  60_000,
+                  salePeriod.saleStartAt(),
+                  salePeriod.saleEndAt()),
+              true,
+              now));
 
       // then
       assertThat(performance.getTitle()).isEqualTo("새 공연");
@@ -248,7 +254,7 @@ class PerformanceTest {
     @DisplayName("공연 정보를 수정하면 버전이 1 올라간다")
     void increasesVersionOnUpdate() {
       // when
-      update(PERFORMANCE_AT, SALE_PERIOD, false, NOW);
+      updateSchedule(PERFORMANCE_AT, SALE_PERIOD, false, NOW);
 
       // then
       assertThat(performance.getVersion()).isEqualTo(1L);
@@ -258,22 +264,30 @@ class PerformanceTest {
     @DisplayName("수정 검증에 실패하면 버전이 바뀌지 않는다")
     void keepsVersionWhenUpdateIsRejected() {
       // when
-      catchThrowable(() -> update(PERFORMANCE_AT, SALE_PERIOD, false, PERFORMANCE_AT));
+      Throwable thrown =
+          catchThrowable(() -> updateSchedule(PERFORMANCE_AT, SALE_PERIOD, false, PERFORMANCE_AT));
 
       // then
+      assertErrorCode(thrown, ErrorCode.PERFORMANCE_ALREADY_STARTED);
       assertThat(performance.getVersion()).isZero();
     }
 
-    private void update(
+    private void updateSchedule(
         LocalDateTime performanceAt,
         SalePeriod salePeriod,
         boolean hasReservation,
         LocalDateTime now) {
       performance.update(
-          new PerformanceInfo(
-              "공연", "공연장", performanceAt, 50_000, salePeriod.saleStartAt(), salePeriod.saleEndAt()),
-          hasReservation,
-          now);
+          performance.validateUpdate(
+              new PerformanceInfo(
+                  "공연",
+                  "공연장",
+                  performanceAt,
+                  50_000,
+                  salePeriod.saleStartAt(),
+                  salePeriod.saleEndAt()),
+              hasReservation,
+              now));
     }
   }
 

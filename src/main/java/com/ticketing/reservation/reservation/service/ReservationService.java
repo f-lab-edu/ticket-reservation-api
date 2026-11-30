@@ -2,6 +2,7 @@ package com.ticketing.reservation.reservation.service;
 
 import com.ticketing.reservation.global.error.BusinessException;
 import com.ticketing.reservation.global.error.ErrorCode;
+import com.ticketing.reservation.global.error.RejectedRequestException;
 import com.ticketing.reservation.performance.domain.Performance;
 import com.ticketing.reservation.performance.domain.PerformanceStock;
 import com.ticketing.reservation.performance.repository.PerformanceRepository;
@@ -40,7 +41,7 @@ public class ReservationService {
     this.clock = clock;
   }
 
-  @Transactional
+  @Transactional(noRollbackFor = RejectedRequestException.class)
   public Reservation reserve(Long memberId, Long performanceId, int quantity) {
     PerformanceStock stock = stockLocker.lockAndExpireOverdue(performanceId);
     Performance performance =

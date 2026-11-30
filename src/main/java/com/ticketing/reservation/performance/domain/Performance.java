@@ -1,7 +1,7 @@
 package com.ticketing.reservation.performance.domain;
 
-import com.ticketing.reservation.global.error.BusinessException;
 import com.ticketing.reservation.global.error.ErrorCode;
+import com.ticketing.reservation.global.error.RejectedRequestException;
 import jakarta.persistence.Embedded;
 import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
@@ -56,17 +56,18 @@ public class Performance {
       boolean hasReservation,
       LocalDateTime now) {
     if (!this.performanceAt.isAfter(now)) {
-      throw new BusinessException(ErrorCode.PERFORMANCE_ALREADY_STARTED);
+      throw new RejectedRequestException(ErrorCode.PERFORMANCE_ALREADY_STARTED);
     }
     boolean scheduleChanged =
         !performanceAt.isEqual(this.performanceAt)
             || !saleStartAt.isEqual(this.salePeriod.saleStartAt());
     if (hasReservation && scheduleChanged) {
-      throw new BusinessException(ErrorCode.SCHEDULE_CHANGE_NOT_ALLOWED);
+      throw new RejectedRequestException(ErrorCode.SCHEDULE_CHANGE_NOT_ALLOWED);
     }
   }
 
-  public void update(PerformanceInfo changes, boolean hasReservation, LocalDateTime now) {
+  public ValidatedUpdate validateUpdate(
+      PerformanceInfo changes, boolean hasReservation, LocalDateTime now) {
     validateUpdatable(changes.performanceAt(), changes.saleStartAt(), hasReservation, now);
 
     SalePeriod newSalePeriod = new SalePeriod(changes.saleStartAt(), changes.saleEndAt());
@@ -75,34 +76,39 @@ public class Performance {
     boolean saleEndChanged = !newSalePeriod.saleEndAt().isEqual(this.salePeriod.saleEndAt());
 
     if (performanceAtChanged && !changes.performanceAt().isAfter(now)) {
-      throw new BusinessException(ErrorCode.INVALID_PERFORMANCE_AT);
+      throw new RejectedRequestException(ErrorCode.INVALID_PERFORMANCE_AT);
     }
     if (saleStartChanged) {
       validateSaleStartAt(newSalePeriod, now);
     }
     if (saleEndChanged && !newSalePeriod.saleEndAt().isAfter(now)) {
-      throw new BusinessException(ErrorCode.INVALID_SALE_END_AT);
+      throw new RejectedRequestException(ErrorCode.INVALID_SALE_END_AT);
     }
     validateSaleEndBeforePerformance(newSalePeriod, changes.performanceAt());
+    return new ValidatedUpdate(changes, newSalePeriod);
+  }
+
+  public void update(ValidatedUpdate update) {
+    PerformanceInfo changes = update.changes();
 
     this.title = changes.title();
     this.venue = changes.venue();
     this.performanceAt = changes.performanceAt();
     this.price = changes.price();
-    this.salePeriod = newSalePeriod;
+    this.salePeriod = update.salePeriod();
     this.version++;
   }
 
   private static void validateSaleStartAt(SalePeriod salePeriod, LocalDateTime now) {
     if (!salePeriod.saleStartAt().isAfter(now)) {
-      throw new BusinessException(ErrorCode.INVALID_SALE_START_AT);
+      throw new RejectedRequestException(ErrorCode.INVALID_SALE_START_AT);
     }
   }
 
   private static void validateSaleEndBeforePerformance(
       SalePeriod salePeriod, LocalDateTime performanceAt) {
     if (!salePeriod.saleEndAt().isBefore(performanceAt)) {
-      throw new BusinessException(ErrorCode.SALE_END_AFTER_PERFORMANCE);
+      throw new RejectedRequestException(ErrorCode.SALE_END_AFTER_PERFORMANCE);
     }
   }
 
@@ -132,5 +138,24 @@ public class Performance {
 
   public long getVersion() {
     return version;
+  }
+
+  public static final class ValidatedUpdate {
+
+    private final PerformanceInfo changes;
+    private final SalePeriod salePeriod;
+
+    private ValidatedUpdate(PerformanceInfo changes, SalePeriod salePeriod) {
+      this.changes = changes;
+      this.salePeriod = salePeriod;
+    }
+
+    private PerformanceInfo changes() {
+      return changes;
+    }
+
+    private SalePeriod salePeriod() {
+      return salePeriod;
+    }
   }
 }

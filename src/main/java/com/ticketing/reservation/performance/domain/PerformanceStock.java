@@ -1,7 +1,7 @@
 package com.ticketing.reservation.performance.domain;
 
-import com.ticketing.reservation.global.error.BusinessException;
 import com.ticketing.reservation.global.error.ErrorCode;
+import com.ticketing.reservation.global.error.RejectedRequestException;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 import java.util.Map;
@@ -28,7 +28,7 @@ public class PerformanceStock {
 
   public void changeTotalQuantity(int totalQuantity) {
     if (totalQuantity < reservedQuantity) {
-      throw new BusinessException(
+      throw new RejectedRequestException(
           ErrorCode.TOTAL_QUANTITY_BELOW_RESERVED, Map.of("reservedQuantity", reservedQuantity));
     }
     this.totalQuantity = totalQuantity;
@@ -36,7 +36,7 @@ public class PerformanceStock {
 
   public void reserve(int quantity) {
     if (quantity > getRemainingQuantity()) {
-      throw new BusinessException(
+      throw new RejectedRequestException(
           ErrorCode.INSUFFICIENT_STOCK, Map.of("remainingQuantity", getRemainingQuantity()));
     }
     this.reservedQuantity += quantity;

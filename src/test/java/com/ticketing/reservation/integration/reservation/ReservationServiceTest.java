@@ -534,8 +534,8 @@ class ReservationServiceTest {
   }
 
   @Test
-  @DisplayName("예약 신청이 거절되면 함께 처리한 예약 만료도 취소된다")
-  void rollsBackExpiryWhenReservationIsRejected() {
+  @DisplayName("잔여 수량 부족으로 거절돼도 처리했던 예약 만료는 유지된다")
+  void keepsExpiryWhenRejectedForInsufficientStock() {
     // given
     Performance performance = save(now.minusDays(1), now.plusDays(1), 10, 8);
     Reservation overdue = saveOverdue(performance, 1);
@@ -547,13 +547,32 @@ class ReservationServiceTest {
     // then
     assertThat(thrown).satisfies(hasErrorCode(ErrorCode.INSUFFICIENT_STOCK));
     assertThat(((BusinessException) thrown).getProperties()).containsEntry("remainingQuantity", 2);
-    assertThat(storedStatusOf(overdue)).isEqualTo(ReservationStatus.PENDING_PAYMENT);
-    assertThat(remainingOf(performance)).isEqualTo(1);
+    assertThat(storedStatusOf(overdue)).isEqualTo(ReservationStatus.EXPIRED);
+    assertThat(remainingOf(performance)).isEqualTo(2);
+    assertThat(reservationRepository.count()).isEqualTo(1);
   }
 
   @Test
-  @DisplayName("공연 수정이 거절되면 함께 처리한 예약 만료도 취소된다")
-  void rollsBackExpiryWhenUpdateIsRejected() {
+  @DisplayName("판매 기간이 아니어서 거절돼도 처리했던 예약 만료는 유지된다")
+  void keepsExpiryWhenRejectedForNotOnSale() {
+    // given
+    Performance performance = save(now.minusDays(1), now.minusMinutes(5), 10, 8);
+    Reservation overdue = saveOverdue(performance, 1);
+
+    // when
+    Throwable thrown =
+        catchThrowable(() -> reservationService.reserve(memberId, performance.getId(), 1));
+
+    // then
+    assertThat(thrown).satisfies(hasErrorCode(ErrorCode.NOT_ON_SALE));
+    assertThat(storedStatusOf(overdue)).isEqualTo(ReservationStatus.EXPIRED);
+    assertThat(remainingOf(performance)).isEqualTo(2);
+    assertThat(reservationRepository.count()).isEqualTo(1);
+  }
+
+  @Test
+  @DisplayName("공연 수정이 거절돼도 처리했던 예약 만료는 유지된다")
+  void keepsExpiryWhenUpdateIsRejected() {
     // given
     Performance performance = save(now.minusDays(1), now.plusDays(1), 100, 5);
     Reservation overdue = saveOverdue(performance, 3);
@@ -564,16 +583,19 @@ class ReservationServiceTest {
             () ->
                 performanceService.update(
                     performance.getId(),
-                    infoOf(performance, "공연", performance.getSalePeriod().saleStartAt()),
+                    infoOf(performance, "새 공연", performance.getSalePeriod().saleStartAt()),
                     4,
                     IfMatch.parse(IfMatch.eTagOf(performance.getVersion()))));
 
     // then
     assertThat(thrown).satisfies(hasErrorCode(ErrorCode.TOTAL_QUANTITY_BELOW_RESERVED));
     assertThat(((BusinessException) thrown).getProperties()).containsEntry("reservedQuantity", 5);
-    assertThat(storedStatusOf(overdue)).isEqualTo(ReservationStatus.PENDING_PAYMENT);
+    Performance stored = performanceRepository.findById(performance.getId()).orElseThrow();
+    assertThat(stored.getTitle()).isEqualTo(performance.getTitle());
+    assertThat(stored.getVersion()).isEqualTo(performance.getVersion());
+    assertThat(storedStatusOf(overdue)).isEqualTo(ReservationStatus.EXPIRED);
     assertThat(stockRepository.findById(performance.getId()).orElseThrow().getReservedQuantity())
-        .isEqualTo(8);
+        .isEqualTo(5);
   }
 
   @ParameterizedTest(name = "{0}")

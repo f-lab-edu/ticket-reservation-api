@@ -1,7 +1,7 @@
 package com.ticketing.reservation.reservation.domain;
 
-import com.ticketing.reservation.global.error.BusinessException;
 import com.ticketing.reservation.global.error.ErrorCode;
+import com.ticketing.reservation.global.error.RejectedRequestException;
 import com.ticketing.reservation.performance.domain.Performance;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -58,7 +58,7 @@ public class Reservation {
   public static Reservation create(
       Long memberId, Performance performance, int quantity, LocalDateTime now) {
     if (!performance.getSalePeriod().isOnSale(now)) {
-      throw new BusinessException(ErrorCode.NOT_ON_SALE);
+      throw new RejectedRequestException(ErrorCode.NOT_ON_SALE);
     }
     LocalDateTime reservedAt = now.truncatedTo(ChronoUnit.MICROS);
     return new Reservation(
