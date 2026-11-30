@@ -23,10 +23,12 @@ import com.ticketing.reservation.performance.repository.PerformanceStockReposito
 import com.ticketing.reservation.performance.service.OverdueReservationExpirer;
 import com.ticketing.reservation.performance.service.PerformanceService;
 import com.ticketing.reservation.performance.service.PerformanceStockLocker;
+import com.ticketing.reservation.reservation.config.ReservationExpiryProperties;
 import com.ticketing.reservation.reservation.domain.Reservation;
 import com.ticketing.reservation.reservation.domain.ReservationDetail;
 import com.ticketing.reservation.reservation.domain.ReservationStatus;
 import com.ticketing.reservation.reservation.repository.ReservationRepository;
+import com.ticketing.reservation.reservation.service.ReservationExpirer;
 import com.ticketing.reservation.reservation.service.ReservationExpiryScheduler;
 import com.ticketing.reservation.reservation.service.ReservationService;
 import java.time.Clock;
@@ -303,7 +305,7 @@ class ReservationServiceTest {
     // when
     runWhileOtherTransactionHoldsLock(
         transactionManager,
-        () -> reservationService.expireOverdue(expired.getId()),
+        () -> reservationService.expireOverdueBatch(expired.getId()),
         () -> reservationService.reserve(memberId, reserved.getId(), 1));
 
     // then
@@ -322,7 +324,7 @@ class ReservationServiceTest {
     // when
     runWhileOtherTransactionHoldsLock(
         transactionManager,
-        () -> reservationService.expireOverdue(expired.getId()),
+        () -> reservationService.expireOverdueBatch(expired.getId()),
         () -> update(updated));
 
     // then
@@ -343,8 +345,8 @@ class ReservationServiceTest {
     // when
     runWhileOtherTransactionHoldsLock(
         transactionManager,
-        () -> reservationService.expireOverdue(second.getId()),
-        () -> reservationService.expireOverdue(first.getId()));
+        () -> reservationService.expireOverdueBatch(second.getId()),
+        () -> reservationService.expireOverdueBatch(first.getId()));
 
     // then
     assertThat(storedStatusOf(firstOverdue)).isEqualTo(ReservationStatus.EXPIRED);
@@ -683,7 +685,7 @@ class ReservationServiceTest {
         () ->
             assertTimeout(
                 lockWaitTimeout.dividedBy(2),
-                () -> reservationService.expireOverdue(lockedPerformance.getId())));
+                () -> reservationService.expireOverdueBatch(lockedPerformance.getId())));
 
     // then
     assertThat(storedStatusOf(lockedOverdue)).isEqualTo(ReservationStatus.PENDING_PAYMENT);
@@ -701,7 +703,7 @@ class ReservationServiceTest {
     runBlockedByOtherTransactionLock(
         transactionManager,
         jdbcTemplate,
-        () -> stockLocker.tryLockAndExpireOverdue(performance.getId()),
+        () -> stockLocker.tryLockAndExpireOverdueBatch(performance.getId()),
         () -> reservationService.reserve(memberId, performance.getId(), 1));
 
     // then
@@ -719,7 +721,7 @@ class ReservationServiceTest {
     runBlockedByOtherTransactionLock(
         transactionManager,
         jdbcTemplate,
-        () -> stockLocker.tryLockAndExpireOverdue(performance.getId()),
+        () -> stockLocker.tryLockAndExpireOverdueBatch(performance.getId()),
         () ->
             performanceService.update(
                 performance.getId(),
@@ -753,6 +755,44 @@ class ReservationServiceTest {
 
     // then
     assertThat(storedStatusOf(reservation)).isEqualTo(status);
+  }
+
+  @Test
+  @DisplayName("예약·공연 수정 시 배치 크기와 관계없이 모든 만료 대상을 처리한다")
+  void expiresAllOverdueRegardlessOfBatchSize() {
+    // given
+    Performance performance = save(now.minusDays(1), now.plusDays(1), 100, 0);
+    List<Reservation> overdue =
+        Stream.generate(() -> saveOverdue(performance, 1)).limit(5).toList();
+    PerformanceStockLocker locker = lockerWithBatchSize(2);
+
+    // when
+    new TransactionTemplate(transactionManager)
+        .executeWithoutResult(s -> locker.lockAndExpireOverdue(performance.getId()));
+
+    // then
+    assertThat(overdue).map(this::storedStatusOf).containsOnly(ReservationStatus.EXPIRED);
+    assertThat(remainingOf(performance)).isEqualTo(100);
+  }
+
+  @Test
+  @DisplayName("스케줄러는 한 배치만 처리하고 남은 만료 대상이 있음을 반환한다")
+  void expiresOneBatchAndReportsRemaining() {
+    // given
+    Performance performance = save(now.minusDays(1), now.plusDays(1), 100, 0);
+    saveOverdue(performance, 1);
+    saveOverdue(performance, 1);
+    saveOverdue(performance, 1);
+    PerformanceStockLocker locker = lockerWithBatchSize(2);
+
+    // when
+    Boolean hasMore =
+        new TransactionTemplate(transactionManager)
+            .execute(s -> locker.tryLockAndExpireOverdueBatch(performance.getId()));
+
+    // then
+    assertThat(hasMore).isTrue();
+    assertThat(remainingOf(performance)).isEqualTo(99);
   }
 
   @Test
@@ -967,6 +1007,12 @@ class ReservationServiceTest {
     TransactionTemplate newTransaction = new TransactionTemplate(transactionManager);
     newTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     newTransaction.executeWithoutResult(s -> locker.lockAndExpireOverdue(performance.getId()));
+  }
+
+  private PerformanceStockLocker lockerWithBatchSize(int batchSize) {
+    ReservationExpirer expirer =
+        new ReservationExpirer(reservationRepository, new ReservationExpiryProperties(batchSize));
+    return new PerformanceStockLocker(stockRepository, expirer, clock);
   }
 
   private ReservationStatus storedStatusOf(Reservation reservation) {

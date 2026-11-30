@@ -55,8 +55,8 @@ public class ReservationService {
   }
 
   @Transactional
-  public void expireOverdue(Long performanceId) {
-    stockLocker.tryLockAndExpireOverdue(performanceId);
+  public boolean expireOverdueBatch(Long performanceId) {
+    return stockLocker.tryLockAndExpireOverdueBatch(performanceId);
   }
 
   @Transactional(readOnly = true)

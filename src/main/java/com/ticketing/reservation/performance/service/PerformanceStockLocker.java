@@ -40,10 +40,11 @@ public class PerformanceStockLocker {
   }
 
   @Transactional(propagation = Propagation.MANDATORY)
-  public void tryLockAndExpireOverdue(Long performanceId) {
-    stockRepository
+  public boolean tryLockAndExpireOverdueBatch(Long performanceId) {
+    return stockRepository
         .findByIdForUpdateSkipLocked(performanceId)
-        .ifPresent(stock -> overdueReservationExpirer.expireOverdue(stock, now()));
+        .map(stock -> overdueReservationExpirer.expireOverdueBatch(stock, now()))
+        .orElse(false);
   }
 
   private LocalDateTime now() {

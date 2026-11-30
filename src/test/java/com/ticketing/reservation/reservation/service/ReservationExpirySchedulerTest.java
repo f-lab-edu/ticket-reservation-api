@@ -4,6 +4,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
 import static org.mockito.BDDMockito.willThrow;
+import static org.mockito.Mockito.times;
 
 import com.ticketing.reservation.reservation.repository.ReservationRepository;
 import java.time.Clock;
@@ -40,12 +41,28 @@ class ReservationExpirySchedulerTest {
   void continuesAfterFailure() {
     // given
     given(reservationRepository.findPerformanceIdsWithOverdue(any())).willReturn(List.of(1L, 2L));
-    willThrow(new IllegalStateException("데이터 어긋남")).given(reservationService).expireOverdue(1L);
+    willThrow(new IllegalStateException("데이터 어긋남"))
+        .given(reservationService)
+        .expireOverdueBatch(1L);
 
     // when
     expiryScheduler.expireOverdue();
 
     // then
-    then(reservationService).should().expireOverdue(2L);
+    then(reservationService).should().expireOverdueBatch(2L);
+  }
+
+  @Test
+  @DisplayName("만료 대상이 남아 있으면 다음 배치를 처리한다")
+  void expiresNextBatchWhileRemaining() {
+    // given
+    given(reservationRepository.findPerformanceIdsWithOverdue(any())).willReturn(List.of(1L));
+    given(reservationService.expireOverdueBatch(1L)).willReturn(true, false);
+
+    // when
+    expiryScheduler.expireOverdue();
+
+    // then
+    then(reservationService).should(times(2)).expireOverdueBatch(1L);
   }
 }

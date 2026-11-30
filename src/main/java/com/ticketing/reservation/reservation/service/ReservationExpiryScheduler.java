@@ -33,7 +33,10 @@ public class ReservationExpiryScheduler {
     LocalDateTime now = LocalDateTime.now(clock).truncatedTo(ChronoUnit.MICROS);
     for (Long performanceId : reservationRepository.findPerformanceIdsWithOverdue(now)) {
       try {
-        reservationService.expireOverdue(performanceId);
+        boolean hasMore = true;
+        while (hasMore) {
+          hasMore = reservationService.expireOverdueBatch(performanceId);
+        }
       } catch (RuntimeException e) {
         log.error(
             "Unexpected error while expiring overdue reservations: performanceId={}",
