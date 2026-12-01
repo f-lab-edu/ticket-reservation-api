@@ -1,7 +1,7 @@
 package com.ticketing.reservation.reservation.domain;
 
-import com.ticketing.reservation.global.error.BusinessException;
 import com.ticketing.reservation.global.error.ErrorCode;
+import com.ticketing.reservation.global.error.RejectedRequestException;
 import com.ticketing.reservation.performance.domain.Performance;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -58,7 +58,7 @@ public class Reservation {
   public static Reservation create(
       Long memberId, Performance performance, int quantity, LocalDateTime now) {
     if (!performance.getSalePeriod().isOnSale(now)) {
-      throw new BusinessException(ErrorCode.NOT_ON_SALE);
+      throw new RejectedRequestException(ErrorCode.NOT_ON_SALE);
     }
     LocalDateTime reservedAt = now.truncatedTo(ChronoUnit.MICROS);
     return new Reservation(
@@ -80,6 +80,13 @@ public class Reservation {
       return ReservationStatus.EXPIRED;
     }
     return status;
+  }
+
+  public void expire(LocalDateTime now) {
+    if (status != ReservationStatus.PENDING_PAYMENT || now.isBefore(paymentDeadlineAt)) {
+      throw new IllegalStateException("결제 제한 시각이 지난 결제 대기 예약만 만료할 수 있습니다: id=" + id);
+    }
+    this.status = ReservationStatus.EXPIRED;
   }
 
   public Long getId() {

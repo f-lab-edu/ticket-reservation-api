@@ -2,6 +2,7 @@ package com.ticketing.reservation.reservation.service;
 
 import com.ticketing.reservation.global.error.BusinessException;
 import com.ticketing.reservation.global.error.ErrorCode;
+import com.ticketing.reservation.global.error.RejectedRequestException;
 import com.ticketing.reservation.performance.domain.Performance;
 import com.ticketing.reservation.performance.domain.PerformanceStock;
 import com.ticketing.reservation.performance.repository.PerformanceRepository;
@@ -40,9 +41,9 @@ public class ReservationService {
     this.clock = clock;
   }
 
-  @Transactional
+  @Transactional(noRollbackFor = RejectedRequestException.class)
   public Reservation reserve(Long memberId, Long performanceId, int quantity) {
-    PerformanceStock stock = stockLocker.lock(performanceId);
+    PerformanceStock stock = stockLocker.lockAndExpireOverdue(performanceId);
     Performance performance =
         performanceRepository
             .findById(performanceId)
@@ -53,13 +54,19 @@ public class ReservationService {
     return reservationRepository.save(reservation);
   }
 
+  @Transactional
+  public boolean expireOverdueBatch(Long performanceId) {
+    return stockLocker.tryLockAndExpireOverdueBatch(performanceId);
+  }
+
   @Transactional(readOnly = true)
   public List<ReservationDetail> getMyReservations(Long memberId, Set<ReservationStatus> statuses) {
+    List<Reservation> all = reservationRepository.findAllByMemberIdOrderByIdDesc(memberId);
     LocalDateTime now = LocalDateTime.now(clock).truncatedTo(ChronoUnit.MICROS);
     List<Reservation> reservations =
         statuses.isEmpty()
-            ? reservationRepository.findAllByMemberIdOrderByIdDesc(memberId)
-            : reservationRepository.findAllByMemberIdAndStatusAt(memberId, statuses, now);
+            ? all
+            : all.stream().filter(r -> statuses.contains(r.statusAt(now))).toList();
     Set<Long> performanceIds =
         reservations.stream().map(Reservation::getPerformanceId).collect(Collectors.toSet());
     Map<Long, Performance> performances =

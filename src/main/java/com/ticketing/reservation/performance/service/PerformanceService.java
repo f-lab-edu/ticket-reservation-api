@@ -2,6 +2,7 @@ package com.ticketing.reservation.performance.service;
 
 import com.ticketing.reservation.global.error.BusinessException;
 import com.ticketing.reservation.global.error.ErrorCode;
+import com.ticketing.reservation.global.error.RejectedRequestException;
 import com.ticketing.reservation.global.web.IfMatch;
 import com.ticketing.reservation.performance.domain.Performance;
 import com.ticketing.reservation.performance.domain.PerformanceDetail;
@@ -47,19 +48,21 @@ public class PerformanceService {
     return new PerformanceDetail(performance, stock);
   }
 
-  @Transactional
+  @Transactional(noRollbackFor = RejectedRequestException.class)
   public PerformanceDetail update(
       Long performanceId, PerformanceInfo info, int totalQuantity, IfMatch ifMatch) {
-    PerformanceStock stock = stockLocker.lock(performanceId);
+    PerformanceStock stock = stockLocker.lockAndExpireOverdue(performanceId);
     Performance performance =
         performanceRepository
             .findById(performanceId)
             .orElseThrow(() -> new BusinessException(ErrorCode.PERFORMANCE_NOT_FOUND));
     if (!ifMatch.matches(performance.getVersion())) {
-      throw new BusinessException(ErrorCode.PERFORMANCE_MODIFIED);
+      throw new RejectedRequestException(ErrorCode.PERFORMANCE_MODIFIED);
     }
-    performance.update(info, stock.hasReservation(), LocalDateTime.now(clock));
+    Performance.ValidatedUpdate update =
+        performance.validateUpdate(info, stock.hasReservation(), LocalDateTime.now(clock));
     stock.changeTotalQuantity(totalQuantity);
+    performance.update(update);
     return new PerformanceDetail(performance, stock);
   }
 

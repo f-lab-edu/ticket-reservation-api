@@ -35,3 +35,8 @@ auth:
     validity: 7d
     # 만료 후 Redis에서 삭제되기까지 기록을 보존하는 기간(토큰 재사용 탐지 용도)
     retention: 3d
+
+reservation:
+  expiry:
+    # 한 번에 처리하는 만료 대상 예약 수
+    batch-size: 1000
