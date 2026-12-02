@@ -1,0 +1,97 @@
+package com.ticketing.reservation.payment.domain;
+
+import com.ticketing.reservation.reservation.domain.Reservation;
+import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
+
+@Entity
+public class Payment {
+
+  @Id
+  @GeneratedValue(strategy = GenerationType.IDENTITY)
+  private Long id;
+
+  private Long reservationId;
+
+  private long amount;
+
+  @Enumerated(EnumType.STRING)
+  private PaymentStatus status;
+
+  private String failureReason;
+
+  private LocalDateTime requestedAt;
+
+  private LocalDateTime approvedAt;
+
+  private LocalDateTime completedAt;
+
+  protected Payment() {}
+
+  private Payment(Long reservationId, long amount, LocalDateTime requestedAt) {
+    this.reservationId = reservationId;
+    this.amount = amount;
+    this.status = PaymentStatus.IN_PROGRESS;
+    this.requestedAt = requestedAt.truncatedTo(ChronoUnit.MICROS);
+  }
+
+  public static Payment start(Reservation reservation, LocalDateTime now) {
+    return new Payment(reservation.getId(), reservation.getTotalPrice(), now);
+  }
+
+  public void succeed(LocalDateTime approvedAt, LocalDateTime now) {
+    complete(PaymentStatus.SUCCEEDED, now);
+    this.approvedAt = approvedAt.truncatedTo(ChronoUnit.MICROS);
+  }
+
+  public void fail(String failureReason, LocalDateTime now) {
+    complete(PaymentStatus.FAILED, now);
+    this.failureReason = failureReason;
+  }
+
+  private void complete(PaymentStatus result, LocalDateTime now) {
+    if (status != PaymentStatus.IN_PROGRESS) {
+      throw new IllegalStateException("진행 중인 결제만 결과를 반영할 수 있습니다: id=" + id);
+    }
+    this.status = result;
+    this.completedAt = now.truncatedTo(ChronoUnit.MICROS);
+  }
+
+  public Long getId() {
+    return id;
+  }
+
+  public Long getReservationId() {
+    return reservationId;
+  }
+
+  public long getAmount() {
+    return amount;
+  }
+
+  public PaymentStatus getStatus() {
+    return status;
+  }
+
+  public String getFailureReason() {
+    return failureReason;
+  }
+
+  public LocalDateTime getRequestedAt() {
+    return requestedAt;
+  }
+
+  public LocalDateTime getApprovedAt() {
+    return approvedAt;
+  }
+
+  public LocalDateTime getCompletedAt() {
+    return completedAt;
+  }
+}
