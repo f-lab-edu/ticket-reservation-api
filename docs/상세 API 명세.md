@@ -60,6 +60,11 @@
 | `NOT_ON_SALE` | 409 | 판매 기간이 아닌 공연입니다. | - |
 | `INSUFFICIENT_STOCK` | 409 | 잔여 판매 수량이 부족합니다. | `remainingQuantity` (integer): 처리 시점의 잔여 판매 수량 |
 | `RESERVATION_NOT_FOUND` | 404 | 예약을 찾을 수 없습니다. | - |
+| `PAYMENT_IN_PROGRESS` | 409 | 결제가 진행 중인 예약입니다. | - |
+| `RESERVATION_NOT_PAYABLE` | 409 | 결제 대기 상태의 예약만 결제할 수 있습니다. | - |
+| `PAYMENT_DEADLINE_PASSED` | 409 | 결제 제한 시각이 지난 예약입니다. | - |
+| `PAYMENT_FAILED` | 402 | 결제에 실패했습니다. | `failureReason` (string): PG사가 알려준 실패 사유 |
+| `PAYMENT_RESULT_UNKNOWN` | 503 | 결제 결과를 확인하지 못했습니다. 결제 결과가 확인될 때까지 예약은 결제 중으로 유지됩니다. | - |
 
 ### 1.3. 인증
 
@@ -503,7 +508,7 @@ If-Match: "0"
 | 필드 | 타입 | 설명 |
 |---|---|---|
 | `performanceId` | integer | 공연 식별자 |
-| `remainingQuantity` | integer | 잔여 판매 수량 (총 판매 수량 - 결제 대기·예약 확정 상태의 예약 수량) |
+| `remainingQuantity` | integer | 잔여 판매 수량 (총 판매 수량 - 결제 대기·결제 중·예약 확정 상태의 예약 수량) |
 
 ```json
 {
@@ -654,7 +659,9 @@ If-Match: "0"
 | 값 | 의미 |
 |---|---|
 | `PENDING_PAYMENT` | 결제 대기. 현재 시각 < 결제 제한 시각 |
-| `EXPIRED` | 만료. 결제 대기 중 결제 제한 시각이 지남(현재 시각 ≥ 결제 제한 시각, 4.9.2.1) |
+| `PAYMENT_IN_PROGRESS` | 결제 중. 결제 결과를 기다리는 중이며, 결제 제한 시각이 지나도 만료되지 않음 (4.13.1.5) |
+| `CONFIRMED` | 예약 확정. 결제에 성공함 (4.13.1.2) |
+| `EXPIRED` | 만료. 결제 대기 중 결제 제한 시각이 지남 (4.9.2.1) |
 
 - 조회 시점의 현재 시각으로 상태를 판정합니다. 결제 제한 시각이 지난 결제 대기 예약은 만료 처리 전이라도 만료로 봅니다.
 
@@ -714,3 +721,72 @@ If-Match: "0"
 |---|---|---|
 | - | 400 | `reservationId`가 정수가 아님 |
 | `RESERVATION_NOT_FOUND` | 404 | 예약이 없거나 다른 회원의 예약임(4.11.1.1). |
+
+### 5.4. 결제
+
+`POST /api/v1/reservations/{reservationId}/payment` · 인증 필요(회원, 관리자) · 기능정의서 4.13
+
+#### 요청
+
+| 필드 | 위치 | 타입 | 필수 | 설명 |
+|---|---|---|---|---|
+| `reservationId` | path | integer | O | 예약 식별자 |
+
+#### 응답: `200 OK`
+
+결제에 성공했을 때만 `200`을 반환합니다. 결제 실패는 `402` 오류로 반환합니다.
+
+| 필드 | 타입 | 설명 |
+|---|---|---|
+| `id` | integer | 결제 식별자 |
+| `reservationId` | integer | 예약 식별자 |
+| `amount` | integer | 결제 금액 |
+| `status` | string | 결제 상태. 성공 응답에서는 항상 `SUCCEEDED` |
+| `reservationStatus` | string | 예약 상태. 성공 응답에서는 항상 `CONFIRMED` |
+| `paidAt` | string | PG사가 결제를 승인한 일시 (마이크로초 6자리). |
+
+```json
+{
+  "id": 100,
+  "reservationId": 10,
+  "amount": 100000,
+  "status": "SUCCEEDED",
+  "reservationStatus": "CONFIRMED",
+  "paidAt": "2026-12-05T12:01:00.123456"
+}
+```
+
+#### 오류
+
+| code | status | 상황 |
+|---|---|---|
+| - | 400 | `reservationId`가 정수가 아님 |
+| `RESERVATION_NOT_FOUND` | 404 | 예약이 없거나 다른 회원의 예약임 |
+| `PAYMENT_IN_PROGRESS` | 409 | 같은 예약의 결제가 진행 중임 (4.13.1.4) |
+| `RESERVATION_NOT_PAYABLE` | 409 | 예약 확정 등 결제 대기가 아닌 예약임 |
+| `PAYMENT_DEADLINE_PASSED` | 409 | 현재 시각 ≥ 결제 제한 시각이거나 이미 만료된 예약임 (4.13.1.1) |
+| `PAYMENT_FAILED` | 402 | PG사가 결제를 거절함. 예약은 결제 대기로 돌아가며 결제 제한 시각 전까지 다시 결제할 수 있음. 실패 사유를 `failureReason`으로 함께 반환 (4.13.1.3) |
+| `PAYMENT_RESULT_UNKNOWN` | 503 | PG사 응답을 받지 못했거나 결제 결과를 반영하지 못해 결과를 알 수 없음. 예약은 결과가 확인될 때까지 결제 중으로 남음 (4.13.1.4.1) |
+
+```json
+{
+  "type": "about:blank",
+  "title": "Payment Required",
+  "status": 402,
+  "detail": "결제에 실패했습니다.",
+  "instance": "/api/v1/reservations/10/payment",
+  "code": "PAYMENT_FAILED",
+  "failureReason": "한도 초과"
+}
+```
+
+- `PAYMENT_FAILED`는 결제 시도를 기록한 뒤 반환합니다. 같은 요청을 다시 보내면 새 결제 시도로 처리됩니다.
+
+오류가 여러 개 해당하면 아래 우선순위가 높은(숫자가 작은) 그룹의 오류를 먼저 반환합니다.
+
+| 우선순위 | 오류 그룹 | 오류 |
+|---|---|---|
+| 1 | 요청 파싱·형식 오류 | 요청값 형식 오류 (`400`, 코드 없음) |
+| 2 | 대상 리소스 확인 | `RESERVATION_NOT_FOUND` |
+| 3 | 상태 기반 업무 규칙 | `PAYMENT_IN_PROGRESS`, `PAYMENT_DEADLINE_PASSED`, `RESERVATION_NOT_PAYABLE` |
+| 4 | 결제 결과 | `PAYMENT_FAILED`, `PAYMENT_RESULT_UNKNOWN` |
