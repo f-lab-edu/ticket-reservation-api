@@ -1,5 +1,6 @@
 package com.ticketing.reservation.integration.payment;
 
+import static com.ticketing.reservation.integration.ConcurrencyTestSupport.runBlockedByOtherTransactionLock;
 import static com.ticketing.reservation.integration.ConcurrencyTestSupport.runConcurrently;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
@@ -28,6 +29,7 @@ import com.ticketing.reservation.performance.domain.PerformanceInfo;
 import com.ticketing.reservation.performance.domain.PerformanceStock;
 import com.ticketing.reservation.performance.repository.PerformanceRepository;
 import com.ticketing.reservation.performance.repository.PerformanceStockRepository;
+import com.ticketing.reservation.performance.service.PerformanceStockLocker;
 import com.ticketing.reservation.reservation.domain.Reservation;
 import com.ticketing.reservation.reservation.domain.ReservationStatus;
 import com.ticketing.reservation.reservation.repository.ReservationRepository;
@@ -45,9 +47,12 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @SpringBootTest
 @Import(TestcontainersConfiguration.class)
@@ -66,6 +71,9 @@ class PaymentServiceTest {
   @Autowired private MemberRepository memberRepository;
   @Autowired private ReservationExpiryScheduler expiryScheduler;
   @Autowired private Clock clock;
+  @Autowired private PerformanceStockLocker stockLocker;
+  @Autowired private PlatformTransactionManager transactionManager;
+  @Autowired private JdbcTemplate jdbcTemplate;
 
   @MockitoBean private PaymentGateway paymentGateway;
 
@@ -281,6 +289,59 @@ class PaymentServiceTest {
   }
 
   @Test
+  @DisplayName("결제 제한 시각 직전에 시작한 결제와 만료 처리가 겹치면 그 예약만 만료하지 않는다")
+  void doesNotExpireWhenPaymentStartsBeforeExpiry() throws Exception {
+    // given
+    LocalDateTime reservedAt = now().minus(Reservation.PAYMENT_TIME_LIMIT);
+    Reservation reservation = reservationRepository.save(reserveAt(reservedAt, 1));
+    Reservation overdue = reservationRepository.save(reserveAt(reservedAt, 1));
+    PaymentProcessor processor = processorJustBeforeDeadlineOf(reservation);
+
+    // when
+    runBlockedByOtherTransactionLock(
+        transactionManager,
+        jdbcTemplate,
+        () -> processor.start(memberId, reservation.getId()),
+        () -> {
+          expiryScheduler.expireOverdue();
+          return null;
+        });
+
+    // then
+    assertThat(storedStatusOf(reservation)).isEqualTo(ReservationStatus.PAYMENT_IN_PROGRESS);
+    assertThat(storedStatusOf(overdue)).isEqualTo(ReservationStatus.EXPIRED);
+    assertThat(remaining()).isEqualTo(99);
+  }
+
+  @Test
+  @DisplayName("만료 처리가 먼저 잠근 예약은 결제 제한 시각 직전에 결제를 시작해도 거절한다")
+  void rejectsPaymentStartedWhileExpiring() throws Exception {
+    // given
+    Reservation reservation =
+        reservationRepository.save(reserveAt(now().minus(Reservation.PAYMENT_TIME_LIMIT), 1));
+    PaymentProcessor processor = processorJustBeforeDeadlineOf(reservation);
+    TransactionTemplate transaction = new TransactionTemplate(transactionManager);
+
+    // when
+    Throwable thrown =
+        runBlockedByOtherTransactionLock(
+            transactionManager,
+            jdbcTemplate,
+            () -> stockLocker.tryLockAndExpireOverdueBatch(performance.getId()),
+            () ->
+                catchThrowable(
+                    () ->
+                        transaction.executeWithoutResult(
+                            status -> processor.start(memberId, reservation.getId()))));
+
+    // then
+    assertThat(thrown).satisfies(hasErrorCode(ErrorCode.PAYMENT_DEADLINE_PASSED));
+    assertThat(storedStatusOf(reservation)).isEqualTo(ReservationStatus.EXPIRED);
+    assertThat(paymentRepository.count()).isZero();
+    assertThat(remaining()).isEqualTo(100);
+  }
+
+  @Test
   @DisplayName("결제 제한 시각이 지난 뒤 승인 응답을 받아도 예약을 확정한다")
   void confirmsWhenApprovedAfterDeadline() {
     // given
@@ -329,6 +390,12 @@ class PaymentServiceTest {
     reservationRepository.save(reservation);
     paymentRepository.save(Payment.start(reservation, reservedAt));
     return reservation;
+  }
+
+  private PaymentProcessor processorJustBeforeDeadlineOf(Reservation reservation) {
+    LocalDateTime startedAt = reservation.getPaymentDeadlineAt().minus(1, ChronoUnit.MICROS);
+    Clock fixed = Clock.fixed(startedAt.atZone(clock.getZone()).toInstant(), clock.getZone());
+    return new PaymentProcessor(reservationRepository, paymentRepository, fixed);
   }
 
   private PaymentCompletion receivePgResult(Reservation reservation, PgResult result) {
