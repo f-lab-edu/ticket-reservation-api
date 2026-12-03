@@ -83,9 +83,10 @@ public class ReservationService {
         reservationRepository
             .findByIdAndMemberId(reservationId, memberId)
             .orElseThrow(() -> new BusinessException(ErrorCode.RESERVATION_NOT_FOUND));
+    LocalDateTime now = LocalDateTime.now(clock).truncatedTo(ChronoUnit.MICROS);
     Performance performance =
         performanceRepository.findById(reservation.getPerformanceId()).orElseThrow();
-    return toDetail(reservation, performance, LocalDateTime.now(clock));
+    return toDetail(reservation, performance, now);
   }
 
   private static ReservationDetail toDetail(
