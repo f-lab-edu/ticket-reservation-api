@@ -165,6 +165,28 @@ class ReservationServiceTest {
   }
 
   @Test
+  @DisplayName("예약 신청 시 만료 대상 예약의 락을 제한 시간 안에 획득하지 못하면 재고 혼잡 오류를 반환한다")
+  void rejectsWhenOverdueReservationLockTimesOut() throws Exception {
+    // given
+    Performance performance = save(now.minusDays(1), now.plusDays(1), 100, 0);
+    Reservation overdue = saveOverdue(performance, 1);
+
+    // when
+    Throwable thrown =
+        runWhileOtherTransactionHoldsLock(
+            transactionManager,
+            () -> reservationRepository.findByIdForUpdate(overdue.getId()),
+            () ->
+                catchThrowable(() -> reservationService.reserve(memberId, performance.getId(), 1)));
+
+    // then
+    assertThat(thrown).satisfies(hasErrorCode(ErrorCode.STOCK_BUSY));
+    assertThat(storedStatusOf(overdue)).isEqualTo(ReservationStatus.PENDING_PAYMENT);
+    assertThat(remainingOf(performance)).isEqualTo(99);
+    assertThat(reservationRepository.count()).isOne();
+  }
+
+  @Test
   @DisplayName("공연 수정 시 재고 락을 제한 시간 안에 획득하지 못하면 재고 혼잡 오류를 반환한다")
   void rejectsUpdateWhenStockLockTimesOut() throws Exception {
     // given
