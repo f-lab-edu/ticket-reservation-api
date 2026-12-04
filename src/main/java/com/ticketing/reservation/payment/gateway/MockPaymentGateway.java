@@ -16,6 +16,20 @@ public class MockPaymentGateway implements PaymentGateway {
 
   @Override
   public PgResult pay(Long paymentId, long amount) {
+    return approveNow();
+  }
+
+  @Override
+  public PgResult inquire(Long paymentId) {
+    return approveNow();
+  }
+
+  @Override
+  public PgCancelResult cancel(Long paymentId) {
+    return new PgCancelResult(LocalDateTime.now(clock).truncatedTo(ChronoUnit.MICROS));
+  }
+
+  private PgResult approveNow() {
     return PgResult.approve(LocalDateTime.now(clock).truncatedTo(ChronoUnit.MICROS));
   }
 }

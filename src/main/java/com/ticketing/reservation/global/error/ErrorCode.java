@@ -38,7 +38,8 @@ public enum ErrorCode {
   PAYMENT_DEADLINE_PASSED(HttpStatus.CONFLICT, "결제 제한 시각이 지난 예약입니다."),
   PAYMENT_FAILED(HttpStatus.PAYMENT_REQUIRED, "결제에 실패했습니다."),
   PAYMENT_RESULT_UNKNOWN(
-      HttpStatus.SERVICE_UNAVAILABLE, "결제 결과를 확인하지 못했습니다. 결제 결과가 확인될 때까지 예약은 결제 중으로 유지됩니다.");
+      HttpStatus.SERVICE_UNAVAILABLE, "결제 결과를 확인하지 못했습니다. 결제 결과가 확인될 때까지 예약은 결제 중으로 유지됩니다."),
+  PAYMENT_CANCELED(HttpStatus.CONFLICT, "공연 시작 후 10분이 지나 입장할 수 없어 결제를 취소했습니다.");
 
   private final HttpStatus status;
   private final String detail;
