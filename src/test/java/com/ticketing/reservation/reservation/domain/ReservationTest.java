@@ -9,6 +9,7 @@ import com.ticketing.reservation.performance.domain.Performance;
 import com.ticketing.reservation.performance.domain.PerformanceInfo;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
+import java.util.function.Consumer;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -184,6 +185,131 @@ class ReservationTest {
 
     // then
     assertThat(thrown).isInstanceOf(IllegalStateException.class);
+  }
+
+  @Test
+  @DisplayName("결제를 시작하면 결제 중 상태가 된다")
+  void startsPayment() {
+    // given
+    Reservation reservation = pending();
+
+    // when
+    reservation.startPayment(reservation.getPaymentDeadlineAt().minus(1, ChronoUnit.MICROS));
+
+    // then
+    assertThat(reservation.getStatus()).isEqualTo(ReservationStatus.PAYMENT_IN_PROGRESS);
+  }
+
+  @Test
+  @DisplayName("결제 중인 예약은 결제를 다시 시작할 수 없다")
+  void rejectsPaymentInProgress() {
+    // given
+    Reservation reservation = inProgress();
+
+    // when
+    Throwable thrown = catchThrowable(() -> reservation.startPayment(NOW));
+
+    // then
+    assertThat(thrown).satisfies(hasErrorCode(ErrorCode.PAYMENT_IN_PROGRESS));
+  }
+
+  @Test
+  @DisplayName("결제 제한 시각부터는 결제를 시작할 수 없다")
+  void rejectsPaymentFromDeadline() {
+    // given
+    Reservation reservation = pending();
+
+    // when
+    Throwable thrown =
+        catchThrowable(() -> reservation.startPayment(reservation.getPaymentDeadlineAt()));
+
+    // then
+    assertThat(thrown).satisfies(hasErrorCode(ErrorCode.PAYMENT_DEADLINE_PASSED));
+    assertThat(reservation.getStatus()).isEqualTo(ReservationStatus.PENDING_PAYMENT);
+  }
+
+  @Test
+  @DisplayName("확정된 예약은 결제할 수 없다")
+  void rejectsPaymentOfConfirmed() {
+    // given
+    Reservation reservation = inProgress();
+    reservation.confirmPayment();
+
+    // when
+    Throwable thrown = catchThrowable(() -> reservation.startPayment(NOW));
+
+    // then
+    assertThat(thrown).satisfies(hasErrorCode(ErrorCode.RESERVATION_NOT_PAYABLE));
+  }
+
+  @Test
+  @DisplayName("결제 중 예약은 결제 제한 시각이 지나도 만료되지 않는다")
+  void inProgressIsNotExpiredAfterDeadline() {
+    // given
+    Reservation reservation = inProgress();
+
+    // when
+    ReservationStatus status = reservation.statusAt(reservation.getPaymentDeadlineAt().plusDays(1));
+
+    // then
+    assertThat(status).isEqualTo(ReservationStatus.PAYMENT_IN_PROGRESS);
+  }
+
+  @Test
+  @DisplayName("결제가 승인되면 예약을 확정한다")
+  void confirmsPayment() {
+    // given
+    Reservation reservation = inProgress();
+
+    // when
+    reservation.confirmPayment();
+
+    // then
+    assertThat(reservation.getStatus()).isEqualTo(ReservationStatus.CONFIRMED);
+  }
+
+  @Test
+  @DisplayName("결제가 실패하면 결제 대기로 돌아간다")
+  void returnsToPendingWhenPaymentFails() {
+    // given
+    Reservation reservation = inProgress();
+
+    // when
+    reservation.failPayment();
+
+    // then
+    assertThat(reservation.getStatus()).isEqualTo(ReservationStatus.PENDING_PAYMENT);
+  }
+
+  @Test
+  @DisplayName("확정된 예약은 만료되지 않는다")
+  void confirmedIsNotExpired() {
+    // given
+    Reservation reservation = inProgress();
+    reservation.confirmPayment();
+
+    // when
+    ReservationStatus status = reservation.statusAt(reservation.getPaymentDeadlineAt().plusDays(1));
+
+    // then
+    assertThat(status).isEqualTo(ReservationStatus.CONFIRMED);
+  }
+
+  private static Reservation pending() {
+    return Reservation.create(7L, performance(NOW.plusDays(10), 50_000), 1, NOW);
+  }
+
+  private static Reservation inProgress() {
+    Reservation reservation = pending();
+    reservation.startPayment(NOW);
+    return reservation;
+  }
+
+  private static Consumer<Throwable> hasErrorCode(ErrorCode errorCode) {
+    return thrown ->
+        assertThat(thrown)
+            .isInstanceOfSatisfying(
+                BusinessException.class, e -> assertThat(e.getErrorCode()).isEqualTo(errorCode));
   }
 
   private static Performance performance(LocalDateTime performanceAt, int price) {

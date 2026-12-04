@@ -1,5 +1,6 @@
 package com.ticketing.reservation.reservation.domain;
 
+import com.ticketing.reservation.global.error.BusinessException;
 import com.ticketing.reservation.global.error.ErrorCode;
 import com.ticketing.reservation.global.error.RejectedRequestException;
 import com.ticketing.reservation.performance.domain.Performance;
@@ -87,6 +88,29 @@ public class Reservation {
       throw new IllegalStateException("결제 제한 시각이 지난 결제 대기 예약만 만료할 수 있습니다: id=" + id);
     }
     this.status = ReservationStatus.EXPIRED;
+  }
+
+  public void startPayment(LocalDateTime now) {
+    switch (statusAt(now)) {
+      case PENDING_PAYMENT -> this.status = ReservationStatus.PAYMENT_IN_PROGRESS;
+      case PAYMENT_IN_PROGRESS -> throw new BusinessException(ErrorCode.PAYMENT_IN_PROGRESS);
+      case EXPIRED -> throw new BusinessException(ErrorCode.PAYMENT_DEADLINE_PASSED);
+      default -> throw new BusinessException(ErrorCode.RESERVATION_NOT_PAYABLE);
+    }
+  }
+
+  public void confirmPayment() {
+    if (status != ReservationStatus.PAYMENT_IN_PROGRESS) {
+      throw new IllegalStateException("결제 중 예약만 확정할 수 있습니다: id=" + id);
+    }
+    this.status = ReservationStatus.CONFIRMED;
+  }
+
+  public void failPayment() {
+    if (status != ReservationStatus.PAYMENT_IN_PROGRESS) {
+      throw new IllegalStateException("결제 중 예약만 결제 대기로 되돌릴 수 있습니다: id=" + id);
+    }
+    this.status = ReservationStatus.PENDING_PAYMENT;
   }
 
   public Long getId() {

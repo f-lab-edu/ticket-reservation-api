@@ -30,7 +30,15 @@ public enum ErrorCode {
   // 예약
   NOT_ON_SALE(HttpStatus.CONFLICT, "판매 기간이 아닌 공연입니다."),
   INSUFFICIENT_STOCK(HttpStatus.CONFLICT, "잔여 판매 수량이 부족합니다."),
-  RESERVATION_NOT_FOUND(HttpStatus.NOT_FOUND, "예약을 찾을 수 없습니다.");
+  RESERVATION_NOT_FOUND(HttpStatus.NOT_FOUND, "예약을 찾을 수 없습니다."),
+
+  // 결제
+  PAYMENT_IN_PROGRESS(HttpStatus.CONFLICT, "결제가 진행 중인 예약입니다."),
+  RESERVATION_NOT_PAYABLE(HttpStatus.CONFLICT, "결제 대기 상태의 예약만 결제할 수 있습니다."),
+  PAYMENT_DEADLINE_PASSED(HttpStatus.CONFLICT, "결제 제한 시각이 지난 예약입니다."),
+  PAYMENT_FAILED(HttpStatus.PAYMENT_REQUIRED, "결제에 실패했습니다."),
+  PAYMENT_RESULT_UNKNOWN(
+      HttpStatus.SERVICE_UNAVAILABLE, "결제 결과를 확인하지 못했습니다. 결제 결과가 확인될 때까지 예약은 결제 중으로 유지됩니다.");
 
   private final HttpStatus status;
   private final String detail;
