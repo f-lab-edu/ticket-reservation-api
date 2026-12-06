@@ -21,6 +21,7 @@ import com.ticketing.reservation.payment.domain.PaymentCompletion;
 import com.ticketing.reservation.payment.domain.PaymentStatus;
 import com.ticketing.reservation.payment.gateway.PaymentGateway;
 import com.ticketing.reservation.payment.gateway.PgCancelResult;
+import com.ticketing.reservation.payment.gateway.PgPaymentNotFoundException;
 import com.ticketing.reservation.payment.gateway.PgResult;
 import com.ticketing.reservation.payment.repository.PaymentRepository;
 import com.ticketing.reservation.payment.service.PaymentProcessor;
@@ -555,6 +556,25 @@ class PaymentServiceTest {
     assertThat(storedStatusOf(reservation)).isEqualTo(ReservationStatus.PENDING_PAYMENT);
     assertThat(storedPaymentOf(reservation).getStatus()).isEqualTo(PaymentStatus.FAILED);
     assertThat(storedPaymentOf(reservation).getFailureReason()).isEqualTo("한도 초과");
+  }
+
+  @Test
+  @DisplayName("동기화 스케줄러는 PG에 결제가 없으면 같은 결제로 다시 요청해 결과를 반영한다")
+  void syncRequestsAgainWhenPgHasNoPayment() {
+    // given
+    Reservation reservation = inProgressPastDeadline(1);
+    Payment payment = storedPaymentOf(reservation);
+    given(paymentGateway.inquire(anyLong()))
+        .willThrow(new PgPaymentNotFoundException(payment.getId()));
+    given(paymentGateway.pay(anyLong(), anyLong())).willReturn(approved());
+
+    // when
+    paymentSyncScheduler.sync();
+
+    // then
+    then(paymentGateway).should().pay(payment.getId(), payment.getAmount());
+    assertThat(storedStatusOf(reservation)).isEqualTo(ReservationStatus.CONFIRMED);
+    assertThat(storedPaymentOf(reservation).getStatus()).isEqualTo(PaymentStatus.SUCCEEDED);
   }
 
   @Test

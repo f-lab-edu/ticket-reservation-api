@@ -7,6 +7,7 @@ import com.ticketing.reservation.payment.domain.PaymentCompletion;
 import com.ticketing.reservation.payment.domain.PaymentStatus;
 import com.ticketing.reservation.payment.gateway.PaymentGateway;
 import com.ticketing.reservation.payment.gateway.PgCancelResult;
+import com.ticketing.reservation.payment.gateway.PgPaymentNotFoundException;
 import com.ticketing.reservation.payment.gateway.PgResult;
 import java.util.Map;
 import org.slf4j.Logger;
@@ -42,7 +43,17 @@ public class PaymentService {
   }
 
   public void syncResult(Long paymentId) {
-    paymentProcessor.complete(paymentId, paymentGateway.inquire(paymentId));
+    PgResult result = inquireOrRequestAgain(paymentId);
+    paymentProcessor.complete(paymentId, result);
+  }
+
+  private PgResult inquireOrRequestAgain(Long paymentId) {
+    try {
+      return paymentGateway.inquire(paymentId);
+    } catch (PgPaymentNotFoundException e) {
+      log.warn("Payment not found in PG, requesting again: paymentId={}", paymentId);
+      return paymentGateway.pay(paymentId, paymentProcessor.amountOf(paymentId));
+    }
   }
 
   public void cancel(Long paymentId) {

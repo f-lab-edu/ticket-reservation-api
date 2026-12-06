@@ -80,6 +80,11 @@ public class PaymentProcessor {
     }
   }
 
+  @Transactional(readOnly = true)
+  public long amountOf(Long paymentId) {
+    return paymentRepository.findById(paymentId).orElseThrow().getAmount();
+  }
+
   private boolean isWithinAdmissionPeriod(Reservation reservation, LocalDateTime checkedAt) {
     return checkedAt.isBefore(
         performanceRepository
