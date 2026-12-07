@@ -65,6 +65,7 @@
 | `PAYMENT_DEADLINE_PASSED` | 409 | 결제 제한 시각이 지난 예약입니다. | - |
 | `PAYMENT_FAILED` | 402 | 결제에 실패했습니다. | `failureReason` (string): PG사가 알려준 실패 사유 |
 | `PAYMENT_RESULT_UNKNOWN` | 503 | 결제 결과를 확인하지 못했습니다. 결제 결과가 확인될 때까지 예약은 결제 중으로 유지됩니다. | - |
+| `PAYMENT_CANCELED` | 409 | 공연 시작 후 10분이 지나 입장할 수 없어 결제를 취소했습니다. | - |
 
 ### 1.3. 인증
 
@@ -464,7 +465,7 @@ If-Match: "0"
 | `TOTAL_QUANTITY_BELOW_RESERVED` | 409 | 총 판매 수량이 이미 예약된 수량보다 적음. 처리 시점의 예약 수량을 `reservedQuantity`로 함께 반환 (4.8.1.2.3.1) |
 | `PERFORMANCE_MODIFIED` | 412 | `If-Match`가 현재 공연 정보의 `ETag`와 일치하지 않음 (다른 수정이 먼저 반영됨) |
 | `IF_MATCH_REQUIRED` | 428 | `If-Match` 헤더가 없거나, `*`가 들어 있거나, 형식에 맞는 ETag가 정확히 하나가 아님 |
-| `STOCK_BUSY` | 503 | 같은 공연의 예약·수정 요청이 몰려 재고 락을 3초 안에 얻지 못함 |
+| `STOCK_BUSY` | 503 | 같은 공연의 예약·수정 요청이 몰려 재고 락을 3초 안에 얻지 못했거나, 결제 처리 중인 만료 대상 예약의 락을 3초 안에 얻지 못함 |
 
 ```json
 {
@@ -581,7 +582,7 @@ If-Match: "0"
 | `PERFORMANCE_NOT_FOUND` | 404 | 공연이 존재하지 않음 |
 | `NOT_ON_SALE` | 409 | 판매 시작 일시 ≤ 현재 시각 < 판매 종료 일시를 만족하지 않음 |
 | `INSUFFICIENT_STOCK` | 409 | 예약 수량 > 잔여 판매 수량. 처리 시점의 잔여 판매 수량을 `remainingQuantity`로 함께 반환 (4.9.1.1.3) |
-| `STOCK_BUSY` | 503 | 같은 공연의 예약·수정 요청이 몰려 재고 락을 3초 안에 얻지 못함 |
+| `STOCK_BUSY` | 503 | 같은 공연의 예약·수정 요청이 몰려 재고 락을 3초 안에 얻지 못했거나, 결제 처리 중인 만료 대상 예약의 락을 3초 안에 얻지 못함 |
 
 ```json
 {
@@ -767,7 +768,8 @@ If-Match: "0"
 | `RESERVATION_NOT_PAYABLE` | 409 | 예약 확정 등 결제 대기가 아닌 예약임 |
 | `PAYMENT_DEADLINE_PASSED` | 409 | 현재 시각 ≥ 결제 제한 시각이거나 이미 만료된 예약임 (4.13.1.1) |
 | `PAYMENT_FAILED` | 402 | PG사가 결제를 거절함. 예약은 결제 대기로 돌아가며 결제 제한 시각 전까지 다시 결제할 수 있음. 실패 사유를 `failureReason`으로 함께 반환 (4.13.1.3) |
-| `PAYMENT_RESULT_UNKNOWN` | 503 | PG사 응답을 받지 못했거나 결제 결과를 반영하지 못해 결과를 알 수 없음. 예약은 결과가 확인될 때까지 결제 중으로 남음 (4.13.1.4.1) |
+| `PAYMENT_RESULT_UNKNOWN` | 503 | PG사 응답을 받지 못했거나, PG사가 처리 중이라고 응답했거나, 결제 결과를 반영하지 못해 결과를 알 수 없음. 예약은 결과가 확인될 때까지 결제 중으로 남음 (4.13.1.4.1) |
+| `PAYMENT_CANCELED` | 409 | 입장 제한 시각 이후 결제 승인을 받음. 예약은 만료되고 결제는 취소됨. PG사 취소 요청이 실패해도 같은 오류를 반환하며, 취소는 시스템이 다시 요청함 (4.13.1.8) |
 
 ```json
 {
@@ -790,4 +792,4 @@ If-Match: "0"
 | 1 | 요청 파싱·형식 오류 | 요청값 형식 오류 (`400`, 코드 없음) |
 | 2 | 대상 리소스 확인 | `RESERVATION_NOT_FOUND` |
 | 3 | 상태 기반 업무 규칙 | `PAYMENT_IN_PROGRESS`, `PAYMENT_DEADLINE_PASSED`, `RESERVATION_NOT_PAYABLE` |
-| 4 | 결제 결과 | `PAYMENT_FAILED`, `PAYMENT_RESULT_UNKNOWN` |
+| 4 | 결제 결과 | `PAYMENT_FAILED`, `PAYMENT_RESULT_UNKNOWN`, `PAYMENT_CANCELED` |

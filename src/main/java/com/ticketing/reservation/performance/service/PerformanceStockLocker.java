@@ -35,7 +35,12 @@ public class PerformanceStockLocker {
   @Transactional(propagation = Propagation.MANDATORY)
   public PerformanceStock lockAndExpireOverdue(Long performanceId) {
     PerformanceStock stock = lock(performanceId);
-    overdueReservationExpirer.expireOverdue(stock, now());
+    try {
+      overdueReservationExpirer.expireOverdue(stock, now());
+    } catch (PessimisticLockingFailureException e) {
+      log.warn("Failed to acquire overdue reservation locks: performanceId={}", performanceId, e);
+      throw new BusinessException(ErrorCode.STOCK_BUSY);
+    }
     return stock;
   }
 
