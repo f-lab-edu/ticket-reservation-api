@@ -28,6 +28,8 @@ import com.ticketing.reservation.reservation.domain.Reservation;
 import com.ticketing.reservation.reservation.domain.ReservationDetail;
 import com.ticketing.reservation.reservation.domain.ReservationStatus;
 import com.ticketing.reservation.reservation.repository.ReservationRepository;
+import com.ticketing.reservation.reservation.service.PaymentCanceler;
+import com.ticketing.reservation.reservation.service.ReservationCanceler;
 import com.ticketing.reservation.reservation.service.ReservationExpirer;
 import com.ticketing.reservation.reservation.service.ReservationExpiryScheduler;
 import com.ticketing.reservation.reservation.service.ReservationService;
@@ -67,6 +69,8 @@ class ReservationServiceTest {
   @Autowired private PerformanceStockRepository stockRepository;
   @Autowired private MemberRepository memberRepository;
   @Autowired private PerformanceStockLocker stockLocker;
+  @Autowired private ReservationCanceler reservationCanceler;
+  @Autowired private PaymentCanceler paymentCanceler;
   @Autowired private OverdueReservationExpirer overdueReservationExpirer;
   @Autowired private ReservationExpiryScheduler expiryScheduler;
   @Autowired private Clock clock;
@@ -902,7 +906,13 @@ class ReservationServiceTest {
     LocalDateTime queriedAt = reservation.getPaymentDeadlineAt().plusNanos(nanosFromDeadline);
     Clock fixed = Clock.fixed(queriedAt.atZone(clock.getZone()).toInstant(), clock.getZone());
     ReservationService service =
-        new ReservationService(reservationRepository, performanceRepository, stockLocker, fixed);
+        new ReservationService(
+            reservationRepository,
+            performanceRepository,
+            stockLocker,
+            reservationCanceler,
+            paymentCanceler,
+            fixed);
 
     // when
     List<ReservationDetail> details = service.getMyReservations(memberId, Set.of(status));
@@ -943,7 +953,12 @@ class ReservationServiceTest {
         };
     ReservationService service =
         new ReservationService(
-            reservationRepository, performanceRepository, stockLocker, expiresOnTimeRead);
+            reservationRepository,
+            performanceRepository,
+            stockLocker,
+            reservationCanceler,
+            paymentCanceler,
+            expiresOnTimeRead);
 
     // when
     List<ReservationDetail> details = service.getMyReservations(memberId, Set.of());

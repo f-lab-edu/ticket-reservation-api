@@ -4,5 +4,6 @@ public enum ReservationStatus {
   PENDING_PAYMENT,
   PAYMENT_IN_PROGRESS,
   CONFIRMED,
-  EXPIRED
+  EXPIRED,
+  CANCELED
 }

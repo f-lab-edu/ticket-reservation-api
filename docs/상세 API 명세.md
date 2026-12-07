@@ -60,7 +60,9 @@
 | `NOT_ON_SALE` | 409 | 판매 기간이 아닌 공연입니다. | - |
 | `INSUFFICIENT_STOCK` | 409 | 잔여 판매 수량이 부족합니다. | `remainingQuantity` (integer): 처리 시점의 잔여 판매 수량 |
 | `RESERVATION_NOT_FOUND` | 404 | 예약을 찾을 수 없습니다. | - |
-| `PAYMENT_IN_PROGRESS` | 409 | 결제가 진행 중인 예약입니다. | - |
+| `CANCELLATION_PERIOD_ENDED` | 409 | 공연 일시가 지나 예약을 취소할 수 없습니다. | - |
+| `RESERVATION_NOT_CANCELABLE` | 409 | 결제 대기 또는 예약 확정 상태의 예약만 취소할 수 있습니다. | - |
+| `PAYMENT_IN_PROGRESS` | 409 | 결제가 진행 중인 예약입니다. 결제 결과를 확인한 후 다시 시도해 주세요. | - |
 | `RESERVATION_NOT_PAYABLE` | 409 | 결제 대기 상태의 예약만 결제할 수 있습니다. | - |
 | `PAYMENT_DEADLINE_PASSED` | 409 | 결제 제한 시각이 지난 예약입니다. | - |
 | `PAYMENT_FAILED` | 402 | 결제에 실패했습니다. | `failureReason` (string): PG사가 알려준 실패 사유 |
@@ -663,6 +665,7 @@ If-Match: "0"
 | `PAYMENT_IN_PROGRESS` | 결제 중. 결제 결과를 기다리는 중이며, 결제 제한 시각이 지나도 만료되지 않음 (4.13.1.5) |
 | `CONFIRMED` | 예약 확정. 결제에 성공함 (4.13.1.2) |
 | `EXPIRED` | 만료. 결제 대기 중 결제 제한 시각이 지남 (4.9.2.1) |
+| `CANCELED` | 취소. 회원이 예약을 취소함 (4.12.1.3) |
 
 - 조회 시점의 현재 시각으로 상태를 판정합니다. 결제 제한 시각이 지난 결제 대기 예약은 만료 처리 전이라도 만료로 봅니다.
 - 결제 제한 시각 직전에 결제 요청과 조회가 겹치면, 결제 중인 예약이 해당 조회 응답에서만 `EXPIRED`로 나올 수 있습니다. 다시 조회하면 `PAYMENT_IN_PROGRESS` 또는 결제 결과에 따른 상태로 나옵니다.
@@ -793,3 +796,52 @@ If-Match: "0"
 | 2 | 대상 리소스 확인 | `RESERVATION_NOT_FOUND` |
 | 3 | 상태 기반 업무 규칙 | `PAYMENT_IN_PROGRESS`, `PAYMENT_DEADLINE_PASSED`, `RESERVATION_NOT_PAYABLE` |
 | 4 | 결제 결과 | `PAYMENT_FAILED`, `PAYMENT_RESULT_UNKNOWN`, `PAYMENT_CANCELED` |
+
+### 5.5. 예약 취소
+
+`POST /api/v1/reservations/{reservationId}/cancel` · 인증 필요(회원, 관리자) · 기능정의서 4.12
+
+#### 요청
+
+| 필드 | 위치 | 타입 | 필수 | 설명 |
+|---|---|---|---|---|
+| `reservationId` | path | integer | O | 예약 식별자 |
+
+#### 응답: `200 OK`
+
+| 필드 | 타입 | 설명 |
+|---|---|---|
+| `id` | integer | 예약 식별자 |
+| `status` | string | 예약 상태. 항상 `CANCELED` |
+
+```json
+{
+  "id": 10,
+  "status": "CANCELED"
+}
+```
+
+- 결제 대기(`PENDING_PAYMENT`)와 예약 확정(`CONFIRMED`) 예약을 취소할 수 있습니다(4.12.1.2). 취소한 예약의 수량은 다시 판매합니다(4.12.1.4).
+- 예약 확정 예약은 예약을 취소한 뒤 PG사에 결제 취소를 요청합니다. 결제 취소 요청이 실패해도 `200`을 반환하며, 결제 취소는 시스템이 다시 요청합니다(4.12.1.2.2).
+
+#### 오류
+
+| code | status | 상황 |
+|---|---|---|
+| - | 400 | `reservationId`가 정수가 아님 |
+| `RESERVATION_NOT_FOUND` | 404 | 예약이 없거나 다른 회원의 예약임 |
+| `CANCELLATION_PERIOD_ENDED` | 409 | 현재 시각 ≥ 공연 일시 (4.12.1.1) |
+| `PAYMENT_IN_PROGRESS` | 409 | 결제가 진행 중인 예약임 (4.12.1.2.3) |
+| `RESERVATION_NOT_CANCELABLE` | 409 | 이미 취소·만료된 예약이거나, 결제 제한 시각이 지난 결제 대기 예약임 (4.12.1.5) |
+| `STOCK_BUSY` | 503 | 같은 공연의 요청이 몰려 재고 락을 3초 안에 얻지 못했거나, 결제 처리 중인 예약의 락을 3초 안에 얻지 못함 |
+
+오류가 여러 개 해당하면 아래 우선순위가 높은(숫자가 작은) 그룹의 오류를 먼저 반환합니다.
+
+| 우선순위 | 오류 그룹 | 오류 |
+|---|---|---|
+| 1 | 요청 파싱·형식 오류 | 요청값 형식 오류 (`400`, 코드 없음) |
+| 2 | 대상 리소스 확인 | `RESERVATION_NOT_FOUND` |
+| 3 | 처리 혼잡 | `STOCK_BUSY` |
+| 4 | 상태 기반 업무 규칙 | `CANCELLATION_PERIOD_ENDED` → `PAYMENT_IN_PROGRESS`, `RESERVATION_NOT_CANCELABLE` |
+
+- 4번 그룹 안에서는 `CANCELLATION_PERIOD_ENDED`를 먼저 반환합니다.

@@ -10,6 +10,7 @@ import org.springframework.stereotype.Component;
 public class MockPaymentGateway implements PaymentGateway {
 
   private static final String KEY_PREFIX = "mock-pg:payment:";
+  private static final String CANCEL_KEY_PREFIX = "mock-pg:cancel:";
 
   private final StringRedisTemplate redisTemplate;
   private final Clock clock;
@@ -23,10 +24,7 @@ public class MockPaymentGateway implements PaymentGateway {
   public PgResult pay(Long paymentId, long amount) {
     LocalDateTime approvedAt = now();
     Boolean saved = redisTemplate.opsForValue().setIfAbsent(key(paymentId), approvedAt.toString());
-    if (!Boolean.TRUE.equals(saved)) {
-      return inquire(paymentId);
-    }
-    return PgResult.approve(approvedAt);
+    return Boolean.TRUE.equals(saved) ? PgResult.approve(approvedAt) : inquire(paymentId);
   }
 
   @Override
@@ -37,7 +35,18 @@ public class MockPaymentGateway implements PaymentGateway {
   @Override
   public PgCancelResult cancel(Long paymentId) {
     approvedAtOf(paymentId);
-    return new PgCancelResult(now());
+    LocalDateTime canceledAt = now();
+    Boolean saved =
+        redisTemplate.opsForValue().setIfAbsent(cancelKey(paymentId), canceledAt.toString());
+    return new PgCancelResult(Boolean.TRUE.equals(saved) ? canceledAt : canceledAtOf(paymentId));
+  }
+
+  private LocalDateTime canceledAtOf(Long paymentId) {
+    String canceledAt = redisTemplate.opsForValue().get(cancelKey(paymentId));
+    if (canceledAt == null) {
+      throw new IllegalStateException("결제 취소 결과를 찾을 수 없습니다. paymentId=" + paymentId);
+    }
+    return LocalDateTime.parse(canceledAt);
   }
 
   private LocalDateTime approvedAtOf(Long paymentId) {
@@ -54,5 +63,9 @@ public class MockPaymentGateway implements PaymentGateway {
 
   private static String key(Long paymentId) {
     return KEY_PREFIX + paymentId;
+  }
+
+  private static String cancelKey(Long paymentId) {
+    return CANCEL_KEY_PREFIX + paymentId;
   }
 }

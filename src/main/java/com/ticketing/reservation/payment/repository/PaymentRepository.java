@@ -1,7 +1,6 @@
 package com.ticketing.reservation.payment.repository;
 
 import com.ticketing.reservation.payment.domain.Payment;
-import com.ticketing.reservation.payment.domain.PaymentStatus;
 import jakarta.persistence.LockModeType;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -17,6 +16,11 @@ public interface PaymentRepository extends JpaRepository<Payment, Long> {
   @Query("select p from Payment p where p.id = :id")
   Optional<Payment> findByIdForUpdate(@Param("id") Long id);
 
+  @Lock(LockModeType.PESSIMISTIC_WRITE)
+  @Query("select p from Payment p where p.reservationId = :reservationId and p.status = SUCCEEDED")
+  Optional<Payment> findSucceededByReservationIdForUpdate(
+      @Param("reservationId") Long reservationId);
+
   @Query("select p.reservationId from Payment p where p.id = :id")
   Optional<Long> findReservationIdById(@Param("id") Long id);
 
@@ -30,6 +34,13 @@ public interface PaymentRepository extends JpaRepository<Payment, Long> {
   List<Long> findInProgressIdsRequestedBefore(
       @Param("requestedBefore") LocalDateTime requestedBefore);
 
-  @Query("select p.id from Payment p where p.status = :status order by p.id")
-  List<Long> findIdsByStatus(@Param("status") PaymentStatus status);
+  @Query(
+      """
+      select p.id from Payment p
+      where p.status = CANCEL_REQUESTED
+        and p.cancelRequestedAt <= :cancelRequestedBefore
+      order by p.id
+      """)
+  List<Long> findCancelRequestedIdsRequestedBefore(
+      @Param("cancelRequestedBefore") LocalDateTime cancelRequestedBefore);
 }

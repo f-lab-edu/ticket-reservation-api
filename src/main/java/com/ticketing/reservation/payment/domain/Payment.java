@@ -32,6 +32,8 @@ public class Payment {
 
   private LocalDateTime completedAt;
 
+  private LocalDateTime cancelRequestedAt;
+
   private LocalDateTime canceledAt;
 
   protected Payment() {}
@@ -60,6 +62,15 @@ public class Payment {
   public void requestCancel(LocalDateTime approvedAt, LocalDateTime now) {
     complete(PaymentStatus.CANCEL_REQUESTED, now);
     this.approvedAt = approvedAt.truncatedTo(ChronoUnit.MICROS);
+    this.cancelRequestedAt = now.truncatedTo(ChronoUnit.MICROS);
+  }
+
+  public void requestCancelOfSucceeded(LocalDateTime now) {
+    if (status != PaymentStatus.SUCCEEDED) {
+      throw new IllegalStateException("성공한 결제만 취소를 요청할 수 있습니다: id=" + id);
+    }
+    this.status = PaymentStatus.CANCEL_REQUESTED;
+    this.cancelRequestedAt = now.truncatedTo(ChronoUnit.MICROS);
   }
 
   public void cancel(LocalDateTime canceledAt) {
@@ -108,6 +119,10 @@ public class Payment {
 
   public LocalDateTime getCompletedAt() {
     return completedAt;
+  }
+
+  public LocalDateTime getCancelRequestedAt() {
+    return cancelRequestedAt;
   }
 
   public LocalDateTime getCanceledAt() {

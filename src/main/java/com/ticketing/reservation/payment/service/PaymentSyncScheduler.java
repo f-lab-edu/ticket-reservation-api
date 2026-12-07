@@ -1,6 +1,5 @@
 package com.ticketing.reservation.payment.service;
 
-import com.ticketing.reservation.payment.domain.PaymentStatus;
 import com.ticketing.reservation.payment.repository.PaymentRepository;
 import java.time.Clock;
 import java.time.Duration;
@@ -33,12 +32,13 @@ public class PaymentSyncScheduler {
 
   @Scheduled(fixedDelay = 10, timeUnit = TimeUnit.SECONDS)
   public void sync() {
-    LocalDateTime now = LocalDateTime.now(clock).truncatedTo(ChronoUnit.MICROS);
+    LocalDateTime requestedBefore =
+        LocalDateTime.now(clock).truncatedTo(ChronoUnit.MICROS).minus(SYNC_DELAY);
     paymentRepository
-        .findInProgressIdsRequestedBefore(now.minus(SYNC_DELAY))
+        .findInProgressIdsRequestedBefore(requestedBefore)
         .forEach(paymentId -> run("sync payment result", paymentId, paymentService::syncResult));
     paymentRepository
-        .findIdsByStatus(PaymentStatus.CANCEL_REQUESTED)
+        .findCancelRequestedIdsRequestedBefore(requestedBefore)
         .forEach(paymentId -> run("cancel payment", paymentId, paymentService::cancel));
   }
 
