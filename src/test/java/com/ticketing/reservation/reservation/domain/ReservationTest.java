@@ -13,6 +13,7 @@ import java.util.function.Consumer;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -229,12 +230,12 @@ class ReservationTest {
     assertThat(reservation.getStatus()).isEqualTo(ReservationStatus.PENDING_PAYMENT);
   }
 
-  @Test
-  @DisplayName("확정된 예약은 결제할 수 없다")
-  void rejectsPaymentOfConfirmed() {
+  @ParameterizedTest(name = "{0}")
+  @EnumSource(names = {"CONFIRMED", "CANCELED"})
+  @DisplayName("확정되거나 취소된 예약은 결제할 수 없다")
+  void rejectsPaymentOfConfirmedOrCanceled(ReservationStatus status) {
     // given
-    Reservation reservation = inProgress();
-    reservation.confirmPayment();
+    Reservation reservation = reservationIn(status);
 
     // when
     Throwable thrown = catchThrowable(() -> reservation.startPayment(NOW));
@@ -243,31 +244,19 @@ class ReservationTest {
     assertThat(thrown).satisfies(hasErrorCode(ErrorCode.RESERVATION_NOT_PAYABLE));
   }
 
-  @Test
-  @DisplayName("취소된 예약은 결제할 수 없다")
-  void rejectsPaymentOfCanceled() {
+  @ParameterizedTest(name = "{0}")
+  @EnumSource(names = {"PAYMENT_IN_PROGRESS", "CONFIRMED"})
+  @DisplayName("결제 중이거나 확정된 예약은 결제 제한 시각이 지나도 만료되지 않는다")
+  void isNotExpiredAfterDeadlineOnceStarted(ReservationStatus status) {
     // given
-    Reservation reservation = pending();
-    reservation.cancel(NOW, PERFORMANCE_AT);
+    Reservation reservation = reservationIn(status);
 
     // when
-    Throwable thrown = catchThrowable(() -> reservation.startPayment(NOW));
+    ReservationStatus statusAfterDeadline =
+        reservation.statusAt(reservation.getPaymentDeadlineAt().plusDays(1));
 
     // then
-    assertThat(thrown).satisfies(hasErrorCode(ErrorCode.RESERVATION_NOT_PAYABLE));
-  }
-
-  @Test
-  @DisplayName("결제 중인 예약은 결제 제한 시각이 지나도 만료되지 않는다")
-  void inProgressIsNotExpiredAfterDeadline() {
-    // given
-    Reservation reservation = inProgress();
-
-    // when
-    ReservationStatus status = reservation.statusAt(reservation.getPaymentDeadlineAt().plusDays(1));
-
-    // then
-    assertThat(status).isEqualTo(ReservationStatus.PAYMENT_IN_PROGRESS);
+    assertThat(statusAfterDeadline).isEqualTo(status);
   }
 
   @Test
@@ -296,25 +285,12 @@ class ReservationTest {
     assertThat(reservation.getStatus()).isEqualTo(ReservationStatus.PENDING_PAYMENT);
   }
 
-  @Test
-  @DisplayName("확정된 예약은 만료되지 않는다")
-  void confirmedIsNotExpired() {
+  @ParameterizedTest(name = "{0}")
+  @EnumSource(names = {"PENDING_PAYMENT", "CONFIRMED"})
+  @DisplayName("결제 대기 또는 확정 상태의 예약은 취소할 수 있다")
+  void cancelsPendingOrConfirmed(ReservationStatus status) {
     // given
-    Reservation reservation = inProgress();
-    reservation.confirmPayment();
-
-    // when
-    ReservationStatus status = reservation.statusAt(reservation.getPaymentDeadlineAt().plusDays(1));
-
-    // then
-    assertThat(status).isEqualTo(ReservationStatus.CONFIRMED);
-  }
-
-  @Test
-  @DisplayName("결제 대기 상태의 예약을 취소한다")
-  void cancelsPending() {
-    // given
-    Reservation reservation = pending();
+    Reservation reservation = reservationIn(status);
 
     // when
     reservation.cancel(NOW, PERFORMANCE_AT);
@@ -323,31 +299,19 @@ class ReservationTest {
     assertThat(reservation.getStatus()).isEqualTo(ReservationStatus.CANCELED);
   }
 
-  @Test
-  @DisplayName("확정 상태의 예약을 취소한다")
-  void cancelsConfirmed() {
+  @ParameterizedTest(name = "{0}")
+  @EnumSource(names = {"CONFIRMED", "PAYMENT_IN_PROGRESS"})
+  @DisplayName("공연 일시부터는 결제했거나 결제 중인 예약을 취소할 수 없다")
+  void rejectsCancelFromPerformanceAt(ReservationStatus status) {
     // given
-    Reservation reservation = confirmed();
-
-    // when
-    reservation.cancel(NOW, PERFORMANCE_AT);
-
-    // then
-    assertThat(reservation.getStatus()).isEqualTo(ReservationStatus.CANCELED);
-  }
-
-  @Test
-  @DisplayName("공연 일시부터는 취소할 수 없다")
-  void rejectsCancelFromPerformanceAt() {
-    // given
-    Reservation reservation = confirmed();
+    Reservation reservation = reservationIn(status);
 
     // when
     Throwable thrown = catchThrowable(() -> reservation.cancel(PERFORMANCE_AT, PERFORMANCE_AT));
 
     // then
     assertThat(thrown).satisfies(hasErrorCode(ErrorCode.CANCELLATION_PERIOD_ENDED));
-    assertThat(reservation.getStatus()).isEqualTo(ReservationStatus.CONFIRMED);
+    assertThat(reservation.getStatus()).isEqualTo(status);
   }
 
   @Test
@@ -393,31 +357,32 @@ class ReservationTest {
   }
 
   @Test
-  @DisplayName("이미 취소된 예약은 다시 취소할 수 없다")
-  void rejectsCancelTwice() {
+  @DisplayName("이미 취소된 예약이면 취소 기간 종료 오류보다 취소 불가 오류를 먼저 반환한다")
+  void rejectsAlreadyCanceledBeforePeriodCheck() {
     // given
-    Reservation reservation = pending();
-    reservation.cancel(NOW, PERFORMANCE_AT);
-
-    // when
-    Throwable thrown = catchThrowable(() -> reservation.cancel(NOW, PERFORMANCE_AT));
-
-    // then
-    assertThat(thrown).satisfies(hasErrorCode(ErrorCode.RESERVATION_NOT_CANCELABLE));
-  }
-
-  @Test
-  @DisplayName("공연 일시가 지난 예약이면 취소 불가 오류보다 취소 기간 종료 오류를 먼저 반환한다")
-  void rejectsPeriodEndedBeforeStatusCheck() {
-    // given
-    Reservation reservation = pending();
-    reservation.cancel(NOW, PERFORMANCE_AT);
+    Reservation reservation = canceled();
 
     // when
     Throwable thrown = catchThrowable(() -> reservation.cancel(PERFORMANCE_AT, PERFORMANCE_AT));
 
     // then
-    assertThat(thrown).satisfies(hasErrorCode(ErrorCode.CANCELLATION_PERIOD_ENDED));
+    assertThat(thrown).satisfies(hasErrorCode(ErrorCode.RESERVATION_NOT_CANCELABLE));
+  }
+
+  private static Reservation reservationIn(ReservationStatus status) {
+    return switch (status) {
+      case PENDING_PAYMENT -> pending();
+      case PAYMENT_IN_PROGRESS -> inProgress();
+      case CONFIRMED -> confirmed();
+      case CANCELED -> canceled();
+      case EXPIRED -> throw new IllegalArgumentException("만료 예약은 시각으로 만든다");
+    };
+  }
+
+  private static Reservation canceled() {
+    Reservation reservation = pending();
+    reservation.cancel(NOW, PERFORMANCE_AT);
+    return reservation;
   }
 
   private static Reservation confirmed() {

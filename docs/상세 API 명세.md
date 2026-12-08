@@ -842,6 +842,4 @@ If-Match: "0"
 | 1 | 요청 파싱·형식 오류 | 요청값 형식 오류 (`400`, 코드 없음) |
 | 2 | 대상 리소스 확인 | `RESERVATION_NOT_FOUND` |
 | 3 | 처리 혼잡 | `STOCK_BUSY` |
-| 4 | 상태 기반 업무 규칙 | `CANCELLATION_PERIOD_ENDED` → `PAYMENT_IN_PROGRESS`, `RESERVATION_NOT_CANCELABLE` |
-
-- 4번 그룹 안에서는 `CANCELLATION_PERIOD_ENDED`를 먼저 반환합니다.
+| 4 | 상태 기반 업무 규칙 | `RESERVATION_NOT_CANCELABLE` → `CANCELLATION_PERIOD_ENDED` → `PAYMENT_IN_PROGRESS` |
