@@ -666,6 +666,29 @@ class PaymentServiceTest {
   }
 
   @Test
+  @DisplayName("결제 취소는 취소 요청을 기록한 쪽만 요청한다")
+  void doesNotCancelAgainWhenOtherServerRequestedCancel() {
+    // given
+    Reservation reservation = inProgressForPerformanceStartedMinutesAgo(11, 1);
+    Long paymentId = paymentIdOf(reservation);
+    given(paymentGateway.inquire(anyLong())).willReturn(approved());
+    given(paymentGateway.cancel(anyLong()))
+        .willAnswer(
+            invocation -> {
+              paymentService.syncResult(paymentId);
+              return canceled();
+            })
+        .willReturn(canceled());
+
+    // when
+    paymentService.syncResult(paymentId);
+
+    // then
+    then(paymentGateway).should(times(1)).cancel(paymentId);
+    assertThat(storedPaymentOf(reservation).getStatus()).isEqualTo(PaymentStatus.CANCELED);
+  }
+
+  @Test
   @DisplayName("동기화 스케줄러는 결제 취소에 실패하면 다음 동기화에서 다시 취소한다")
   void syncRetriesCancel() {
     // given

@@ -4,7 +4,6 @@ import com.ticketing.reservation.global.error.BusinessException;
 import com.ticketing.reservation.global.error.ErrorCode;
 import com.ticketing.reservation.payment.domain.Payment;
 import com.ticketing.reservation.payment.domain.PaymentCompletion;
-import com.ticketing.reservation.payment.domain.PaymentStatus;
 import com.ticketing.reservation.payment.gateway.PaymentGateway;
 import com.ticketing.reservation.payment.gateway.PgCancelResult;
 import com.ticketing.reservation.payment.gateway.PgPaymentNotFoundException;
@@ -82,16 +81,16 @@ public class PaymentService {
   private PaymentCompletion complete(Long paymentId, PgResult result) {
     PaymentCompletion completion = paymentProcessor.complete(paymentId, result);
     try {
-      cancelIfRequested(completion.payment());
+      cancelIfRequested(completion);
     } catch (RuntimeException e) {
       log.error("Failed to cancel payment: paymentId={}", paymentId, e);
     }
     return completion;
   }
 
-  private void cancelIfRequested(Payment payment) {
-    if (payment.getStatus() == PaymentStatus.CANCEL_REQUESTED) {
-      cancel(payment.getId());
+  private void cancelIfRequested(PaymentCompletion completion) {
+    if (completion.cancelRequested()) {
+      cancel(completion.payment().getId());
     }
   }
 }
