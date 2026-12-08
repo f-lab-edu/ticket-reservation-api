@@ -7,11 +7,14 @@ import jakarta.persistence.Enumerated;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
 
 @Entity
 public class Payment {
+
+  public static final Duration SYNC_DELAY = Duration.ofMinutes(1);
 
   @Id
   @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -36,6 +39,8 @@ public class Payment {
 
   private LocalDateTime canceledAt;
 
+  private LocalDateTime nextSyncAt;
+
   protected Payment() {}
 
   private Payment(Long reservationId, long amount, LocalDateTime requestedAt) {
@@ -43,6 +48,7 @@ public class Payment {
     this.amount = amount;
     this.status = PaymentStatus.IN_PROGRESS;
     this.requestedAt = requestedAt.truncatedTo(ChronoUnit.MICROS);
+    this.nextSyncAt = this.requestedAt.plus(SYNC_DELAY);
   }
 
   public static Payment start(Reservation reservation, LocalDateTime now) {
@@ -63,6 +69,7 @@ public class Payment {
     complete(PaymentStatus.CANCEL_REQUESTED, now);
     this.approvedAt = approvedAt.truncatedTo(ChronoUnit.MICROS);
     this.cancelRequestedAt = now.truncatedTo(ChronoUnit.MICROS);
+    this.nextSyncAt = this.cancelRequestedAt.plus(SYNC_DELAY);
   }
 
   public void requestCancelOfSucceeded(LocalDateTime now) {
@@ -71,6 +78,7 @@ public class Payment {
     }
     this.status = PaymentStatus.CANCEL_REQUESTED;
     this.cancelRequestedAt = now.truncatedTo(ChronoUnit.MICROS);
+    this.nextSyncAt = this.cancelRequestedAt.plus(SYNC_DELAY);
   }
 
   public void cancel(LocalDateTime canceledAt) {

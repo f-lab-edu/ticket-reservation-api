@@ -81,6 +81,13 @@ public class PaymentProcessor {
     }
   }
 
+  @Transactional
+  public boolean tryOccupyForSync(Long paymentId, PaymentStatus status) {
+    LocalDateTime now = now();
+    LocalDateTime nextSyncAt = now.plus(Payment.SYNC_DELAY);
+    return paymentRepository.updateNextSyncAtIfDue(paymentId, status, now, nextSyncAt) == 1;
+  }
+
   @Transactional(readOnly = true)
   public long amountOf(Long paymentId) {
     return paymentRepository.findById(paymentId).orElseThrow().getAmount();

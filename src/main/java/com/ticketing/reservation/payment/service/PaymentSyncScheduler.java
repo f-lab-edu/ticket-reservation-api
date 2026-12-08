@@ -1,8 +1,8 @@
 package com.ticketing.reservation.payment.service;
 
+import com.ticketing.reservation.payment.domain.PaymentStatus;
 import com.ticketing.reservation.payment.repository.PaymentRepository;
 import java.time.Clock;
-import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.concurrent.TimeUnit;
@@ -15,36 +15,42 @@ import org.springframework.stereotype.Component;
 @Component
 public class PaymentSyncScheduler {
 
-  public static final Duration SYNC_DELAY = Duration.ofMinutes(1);
-
   private static final Logger log = LoggerFactory.getLogger(PaymentSyncScheduler.class);
 
   private final PaymentRepository paymentRepository;
+  private final PaymentProcessor paymentProcessor;
   private final PaymentService paymentService;
   private final Clock clock;
 
   public PaymentSyncScheduler(
-      PaymentRepository paymentRepository, PaymentService paymentService, Clock clock) {
+      PaymentRepository paymentRepository,
+      PaymentProcessor paymentProcessor,
+      PaymentService paymentService,
+      Clock clock) {
     this.paymentRepository = paymentRepository;
+    this.paymentProcessor = paymentProcessor;
     this.paymentService = paymentService;
     this.clock = clock;
   }
 
   @Scheduled(fixedDelay = 10, timeUnit = TimeUnit.SECONDS)
   public void sync() {
-    LocalDateTime requestedBefore =
-        LocalDateTime.now(clock).truncatedTo(ChronoUnit.MICROS).minus(SYNC_DELAY);
-    paymentRepository
-        .findInProgressIdsRequestedBefore(requestedBefore)
-        .forEach(paymentId -> run("sync payment result", paymentId, paymentService::syncResult));
-    paymentRepository
-        .findCancelRequestedIdsRequestedBefore(requestedBefore)
-        .forEach(paymentId -> run("cancel payment", paymentId, paymentService::cancel));
+    syncDue(PaymentStatus.IN_PROGRESS, "sync payment result", paymentService::syncResult);
+    syncDue(PaymentStatus.CANCEL_REQUESTED, "cancel payment", paymentService::cancel);
   }
 
-  private void run(String action, Long paymentId, Consumer<Long> task) {
+  private void syncDue(PaymentStatus status, String action, Consumer<Long> task) {
+    LocalDateTime now = LocalDateTime.now(clock).truncatedTo(ChronoUnit.MICROS);
+    paymentRepository
+        .findIdsDueForSync(status, now)
+        .forEach(paymentId -> run(action, paymentId, status, task));
+  }
+
+  private void run(String action, Long paymentId, PaymentStatus status, Consumer<Long> task) {
     try {
-      task.accept(paymentId);
+      if (paymentProcessor.tryOccupyForSync(paymentId, status)) {
+        task.accept(paymentId);
+      }
     } catch (RuntimeException e) {
       log.error("Failed to {}: paymentId={}", action, paymentId, e);
     }

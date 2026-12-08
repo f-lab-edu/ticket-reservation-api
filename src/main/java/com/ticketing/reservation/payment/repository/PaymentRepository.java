@@ -1,12 +1,14 @@
 package com.ticketing.reservation.payment.repository;
 
 import com.ticketing.reservation.payment.domain.Payment;
+import com.ticketing.reservation.payment.domain.PaymentStatus;
 import jakarta.persistence.LockModeType;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -27,20 +29,24 @@ public interface PaymentRepository extends JpaRepository<Payment, Long> {
   @Query(
       """
       select p.id from Payment p
-      where p.status = IN_PROGRESS
-        and p.requestedAt <= :requestedBefore
+      where p.status = :status
+        and p.nextSyncAt <= :now
       order by p.id
       """)
-  List<Long> findInProgressIdsRequestedBefore(
-      @Param("requestedBefore") LocalDateTime requestedBefore);
+  List<Long> findIdsDueForSync(
+      @Param("status") PaymentStatus status, @Param("now") LocalDateTime now);
 
+  @Modifying
   @Query(
       """
-      select p.id from Payment p
-      where p.status = CANCEL_REQUESTED
-        and p.cancelRequestedAt <= :cancelRequestedBefore
-      order by p.id
+      update Payment p set p.nextSyncAt = :nextSyncAt
+      where p.id = :id
+        and p.status = :status
+        and p.nextSyncAt <= :now
       """)
-  List<Long> findCancelRequestedIdsRequestedBefore(
-      @Param("cancelRequestedBefore") LocalDateTime cancelRequestedBefore);
+  int updateNextSyncAtIfDue(
+      @Param("id") Long id,
+      @Param("status") PaymentStatus status,
+      @Param("now") LocalDateTime now,
+      @Param("nextSyncAt") LocalDateTime nextSyncAt);
 }

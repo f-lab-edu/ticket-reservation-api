@@ -512,7 +512,7 @@ class PaymentServiceTest {
   }
 
   @Test
-  @DisplayName("동기화 스케줄러는 결제 시작 후 1분이 지나지 않은 결제를 조회하지 않는다")
+  @DisplayName("동기화 스케줄러는 결제 시작 직후의 결제를 조회하지 않는다")
   void syncSkipsRecentPayment() {
     // given
     Reservation reservation = reserve(1);
@@ -585,6 +585,7 @@ class PaymentServiceTest {
     given(paymentGateway.inquire(anyLong())).willReturn(PgResult.processing(), approved());
     paymentSyncScheduler.sync();
     assertThat(storedPaymentOf(reservation).getStatus()).isEqualTo(PaymentStatus.IN_PROGRESS);
+    passSyncDelay(paymentIdOf(reservation));
 
     // when
     paymentSyncScheduler.sync();
@@ -604,6 +605,7 @@ class PaymentServiceTest {
         .willReturn(approved());
     paymentSyncScheduler.sync();
     assertThat(storedStatusOf(reservation)).isEqualTo(ReservationStatus.PAYMENT_IN_PROGRESS);
+    passSyncDelay(paymentIdOf(reservation));
 
     // when
     paymentSyncScheduler.sync();
@@ -628,6 +630,27 @@ class PaymentServiceTest {
     // then
     assertThat(storedStatusOf(failing)).isEqualTo(ReservationStatus.PAYMENT_IN_PROGRESS);
     assertThat(storedStatusOf(other)).isEqualTo(ReservationStatus.CONFIRMED);
+  }
+
+  @Test
+  @DisplayName("동기화 스케줄러는 다른 서버가 조회 중인 결제를 조회하지 않는다")
+  void syncSkipsPaymentClaimedByOtherServer() {
+    // given
+    Reservation reservation = inProgressPastDeadline(1);
+    given(paymentGateway.inquire(anyLong()))
+        .willAnswer(
+            invocation -> {
+              paymentSyncScheduler.sync();
+              return approved();
+            })
+        .willReturn(approved());
+
+    // when
+    paymentSyncScheduler.sync();
+
+    // then
+    then(paymentGateway).should(times(1)).inquire(paymentIdOf(reservation));
+    assertThat(storedStatusOf(reservation)).isEqualTo(ReservationStatus.CONFIRMED);
   }
 
   @Test
@@ -699,7 +722,7 @@ class PaymentServiceTest {
         .willReturn(canceled());
     paymentSyncScheduler.sync();
     assertThat(storedPaymentOf(reservation).getStatus()).isEqualTo(PaymentStatus.CANCEL_REQUESTED);
-    passCancelRetryDelay(paymentIdOf(reservation));
+    passSyncDelay(paymentIdOf(reservation));
 
     // when
     paymentSyncScheduler.sync();
@@ -710,7 +733,30 @@ class PaymentServiceTest {
   }
 
   @Test
-  @DisplayName("동기화 스케줄러는 취소 요청 후 1분이 지나지 않은 결제를 다시 취소하지 않는다")
+  @DisplayName("동기화 스케줄러는 다른 서버가 취소 중인 결제를 다시 취소하지 않는다")
+  void syncSkipsCancelClaimedByOtherServer() {
+    // given
+    Reservation reservation = inProgressForPerformanceStartedMinutesAgo(11, 1);
+    receivePgResult(reservation, approved());
+    passSyncDelay(paymentIdOf(reservation));
+    given(paymentGateway.cancel(anyLong()))
+        .willAnswer(
+            invocation -> {
+              paymentSyncScheduler.sync();
+              return canceled();
+            })
+        .willReturn(canceled());
+
+    // when
+    paymentSyncScheduler.sync();
+
+    // then
+    then(paymentGateway).should(times(1)).cancel(paymentIdOf(reservation));
+    assertThat(storedPaymentOf(reservation).getStatus()).isEqualTo(PaymentStatus.CANCELED);
+  }
+
+  @Test
+  @DisplayName("동기화 스케줄러는 취소 요청 직후의 결제를 다시 취소하지 않는다")
   void syncSkipsRecentCancelRequest() {
     // given
     Reservation reservation = inProgressForPerformanceStartedMinutesAgo(11, 1);
@@ -819,16 +865,8 @@ class PaymentServiceTest {
 
   private void passSyncDelay(Long paymentId) {
     jdbcTemplate.update(
-        "update payment set requested_at = ? where id = ?",
-        now().minus(PaymentSyncScheduler.SYNC_DELAY),
-        paymentId);
-  }
-
-  private void passCancelRetryDelay(Long paymentId) {
-    jdbcTemplate.update(
-        "update payment set cancel_requested_at = cancel_requested_at - interval ? second"
-            + " where id = ?",
-        PaymentSyncScheduler.SYNC_DELAY.toSeconds(),
+        "update payment set next_sync_at = next_sync_at - interval ? second where id = ?",
+        Payment.SYNC_DELAY.toSeconds(),
         paymentId);
   }
 
