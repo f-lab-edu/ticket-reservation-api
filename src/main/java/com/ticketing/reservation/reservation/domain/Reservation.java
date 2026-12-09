@@ -121,10 +121,10 @@ public class Reservation {
     if (!now.isBefore(performanceAt)) {
       throw new RejectedRequestException(ErrorCode.CANCELLATION_PERIOD_ENDED);
     }
-    switch (currentStatus) {
-      case PAYMENT_IN_PROGRESS -> throw new RejectedRequestException(ErrorCode.PAYMENT_IN_PROGRESS);
-      case PENDING_PAYMENT, CONFIRMED -> this.status = ReservationStatus.CANCELED;
+    if (currentStatus == ReservationStatus.PAYMENT_IN_PROGRESS) {
+      throw new RejectedRequestException(ErrorCode.PAYMENT_IN_PROGRESS);
     }
+    this.status = ReservationStatus.CANCELED;
   }
 
   public Long getId() {
