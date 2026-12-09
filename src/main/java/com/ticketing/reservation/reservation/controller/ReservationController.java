@@ -2,6 +2,7 @@ package com.ticketing.reservation.reservation.controller;
 
 import com.ticketing.reservation.global.web.ApiPaths;
 import com.ticketing.reservation.reservation.domain.ReservationStatus;
+import com.ticketing.reservation.reservation.dto.ReservationCancelResponse;
 import com.ticketing.reservation.reservation.dto.ReservationDetailResponse;
 import com.ticketing.reservation.reservation.dto.ReservationListResponse;
 import com.ticketing.reservation.reservation.dto.ReservationRequest;
@@ -55,6 +56,13 @@ public class ReservationController {
       @AuthenticationPrincipal Jwt accessToken, @PathVariable Long reservationId) {
     return ReservationDetailResponse.from(
         reservationService.getMyReservation(memberId(accessToken), reservationId));
+  }
+
+  @PostMapping("/{reservationId}/cancel")
+  public ReservationCancelResponse cancel(
+      @AuthenticationPrincipal Jwt accessToken, @PathVariable Long reservationId) {
+    return ReservationCancelResponse.from(
+        reservationService.cancel(memberId(accessToken), reservationId));
   }
 
   private static Set<ReservationStatus> normalizeStatuses(Set<ReservationStatus> statuses) {

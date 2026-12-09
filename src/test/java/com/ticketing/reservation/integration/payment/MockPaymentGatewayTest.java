@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.catchThrowable;
 
 import com.ticketing.reservation.integration.TestcontainersConfiguration;
 import com.ticketing.reservation.payment.gateway.MockPaymentGateway;
+import com.ticketing.reservation.payment.gateway.PgCancelResult;
 import com.ticketing.reservation.payment.gateway.PgPaymentNotFoundException;
 import com.ticketing.reservation.payment.gateway.PgResult;
 import java.time.Clock;
@@ -111,6 +112,20 @@ class MockPaymentGatewayTest {
 
     // then
     assertThat(result).isEqualTo(PgResult.approve(PAID_AT));
+  }
+
+  @Test
+  @DisplayName("취소한 결제를 다시 취소하면 처음 취소 결과를 돌려준다")
+  void returnsFirstResultForDuplicateCancel() {
+    // given
+    gatewayAt(PAID_AT).pay(PAYMENT_ID, 100_000L);
+    gatewayAt(LATER).cancel(PAYMENT_ID);
+
+    // when
+    PgCancelResult result = gatewayAt(LATER.plusMinutes(1)).cancel(PAYMENT_ID);
+
+    // then
+    assertThat(result.canceledAt()).isEqualTo(LATER);
   }
 
   private static MockPaymentGateway gatewayAt(LocalDateTime now) {

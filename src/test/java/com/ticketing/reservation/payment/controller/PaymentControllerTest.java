@@ -68,7 +68,7 @@ class PaymentControllerTest {
   void returnsOkWhenApproved() throws Exception {
     // given
     given(paymentService.pay(MEMBER_ID, 10L))
-        .willReturn(new PaymentCompletion(succeededPayment(), ReservationStatus.CONFIRMED));
+        .willReturn(new PaymentCompletion(succeededPayment(), ReservationStatus.CONFIRMED, false));
 
     // when
     ResultActions result = pay(memberToken);

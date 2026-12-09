@@ -7,11 +7,14 @@ import jakarta.persistence.Enumerated;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
 
 @Entity
 public class Payment {
+
+  public static final Duration SYNC_DELAY = Duration.ofMinutes(1);
 
   @Id
   @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -32,7 +35,11 @@ public class Payment {
 
   private LocalDateTime completedAt;
 
+  private LocalDateTime cancelRequestedAt;
+
   private LocalDateTime canceledAt;
+
+  private LocalDateTime nextSyncAt;
 
   protected Payment() {}
 
@@ -41,6 +48,7 @@ public class Payment {
     this.amount = amount;
     this.status = PaymentStatus.IN_PROGRESS;
     this.requestedAt = requestedAt.truncatedTo(ChronoUnit.MICROS);
+    this.nextSyncAt = this.requestedAt.plus(SYNC_DELAY);
   }
 
   public static Payment start(Reservation reservation, LocalDateTime now) {
@@ -60,6 +68,17 @@ public class Payment {
   public void requestCancel(LocalDateTime approvedAt, LocalDateTime now) {
     complete(PaymentStatus.CANCEL_REQUESTED, now);
     this.approvedAt = approvedAt.truncatedTo(ChronoUnit.MICROS);
+    this.cancelRequestedAt = now.truncatedTo(ChronoUnit.MICROS);
+    this.nextSyncAt = this.cancelRequestedAt.plus(SYNC_DELAY);
+  }
+
+  public void requestCancelOfSucceeded(LocalDateTime now) {
+    if (status != PaymentStatus.SUCCEEDED) {
+      throw new IllegalStateException("성공한 결제만 취소를 요청할 수 있습니다: id=" + id);
+    }
+    this.status = PaymentStatus.CANCEL_REQUESTED;
+    this.cancelRequestedAt = now.truncatedTo(ChronoUnit.MICROS);
+    this.nextSyncAt = this.cancelRequestedAt.plus(SYNC_DELAY);
   }
 
   public void cancel(LocalDateTime canceledAt) {
@@ -108,6 +127,10 @@ public class Payment {
 
   public LocalDateTime getCompletedAt() {
     return completedAt;
+  }
+
+  public LocalDateTime getCancelRequestedAt() {
+    return cancelRequestedAt;
   }
 
   public LocalDateTime getCanceledAt() {

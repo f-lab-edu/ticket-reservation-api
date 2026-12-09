@@ -113,6 +113,20 @@ public class Reservation {
     this.status = ReservationStatus.PENDING_PAYMENT;
   }
 
+  public void cancel(LocalDateTime now, LocalDateTime performanceAt) {
+    ReservationStatus currentStatus = statusAt(now);
+    if (currentStatus == ReservationStatus.CANCELED || currentStatus == ReservationStatus.EXPIRED) {
+      throw new RejectedRequestException(ErrorCode.RESERVATION_NOT_CANCELABLE);
+    }
+    if (!now.isBefore(performanceAt)) {
+      throw new RejectedRequestException(ErrorCode.CANCELLATION_PERIOD_ENDED);
+    }
+    if (currentStatus == ReservationStatus.PAYMENT_IN_PROGRESS) {
+      throw new RejectedRequestException(ErrorCode.PAYMENT_IN_PROGRESS);
+    }
+    this.status = ReservationStatus.CANCELED;
+  }
+
   public Long getId() {
     return id;
   }

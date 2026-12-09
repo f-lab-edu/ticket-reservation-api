@@ -19,25 +19,35 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class ReservationService {
 
+  private static final Logger log = LoggerFactory.getLogger(ReservationService.class);
+
   private final ReservationRepository reservationRepository;
   private final PerformanceRepository performanceRepository;
   private final PerformanceStockLocker stockLocker;
+  private final ReservationCanceler reservationCanceler;
+  private final PaymentCanceler paymentCanceler;
   private final Clock clock;
 
   public ReservationService(
       ReservationRepository reservationRepository,
       PerformanceRepository performanceRepository,
       PerformanceStockLocker stockLocker,
+      ReservationCanceler reservationCanceler,
+      PaymentCanceler paymentCanceler,
       Clock clock) {
     this.reservationRepository = reservationRepository;
     this.performanceRepository = performanceRepository;
     this.stockLocker = stockLocker;
+    this.reservationCanceler = reservationCanceler;
+    this.paymentCanceler = paymentCanceler;
     this.clock = clock;
   }
 
@@ -52,6 +62,14 @@ public class ReservationService {
         Reservation.create(memberId, performance, quantity, LocalDateTime.now(clock));
     stock.reserve(quantity);
     return reservationRepository.save(reservation);
+  }
+
+  public Reservation cancel(Long memberId, Long reservationId) {
+    ReservationCanceler.CancellationResult result =
+        reservationCanceler.cancel(memberId, reservationId);
+
+    result.paymentIdToCancel().ifPresent(this::cancelPayment);
+    return result.reservation();
   }
 
   @Transactional
@@ -87,6 +105,14 @@ public class ReservationService {
     Performance performance =
         performanceRepository.findById(reservation.getPerformanceId()).orElseThrow();
     return toDetail(reservation, performance, now);
+  }
+
+  private void cancelPayment(Long paymentId) {
+    try {
+      paymentCanceler.cancel(paymentId);
+    } catch (RuntimeException e) {
+      log.error("Failed to cancel payment: paymentId={}", paymentId, e);
+    }
   }
 
   private static ReservationDetail toDetail(

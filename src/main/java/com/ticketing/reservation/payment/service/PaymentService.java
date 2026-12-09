@@ -4,7 +4,6 @@ import com.ticketing.reservation.global.error.BusinessException;
 import com.ticketing.reservation.global.error.ErrorCode;
 import com.ticketing.reservation.payment.domain.Payment;
 import com.ticketing.reservation.payment.domain.PaymentCompletion;
-import com.ticketing.reservation.payment.domain.PaymentStatus;
 import com.ticketing.reservation.payment.gateway.PaymentGateway;
 import com.ticketing.reservation.payment.gateway.PgCancelResult;
 import com.ticketing.reservation.payment.gateway.PgPaymentNotFoundException;
@@ -30,7 +29,17 @@ public class PaymentService {
   public PaymentCompletion pay(Long memberId, Long reservationId) {
     Payment payment = paymentProcessor.start(memberId, reservationId);
     PgResult result = request(payment);
-    PaymentCompletion completion = complete(payment, result);
+    PaymentCompletion completion;
+    try {
+      completion = complete(payment.getId(), result);
+    } catch (RuntimeException e) {
+      log.error(
+          "Failed to record payment result: paymentId={}, status={}",
+          payment.getId(),
+          result.status(),
+          e);
+      throw new BusinessException(ErrorCode.PAYMENT_RESULT_UNKNOWN, e);
+    }
     Payment completed = completion.payment();
     return switch (completed.getStatus()) {
       case SUCCEEDED -> completion;
@@ -43,8 +52,7 @@ public class PaymentService {
   }
 
   public void syncResult(Long paymentId) {
-    PgResult result = inquireOrRequestAgain(paymentId);
-    paymentProcessor.complete(paymentId, result);
+    complete(paymentId, inquireOrRequestAgain(paymentId));
   }
 
   private PgResult inquireOrRequestAgain(Long paymentId) {
@@ -70,29 +78,19 @@ public class PaymentService {
     }
   }
 
-  private PaymentCompletion complete(Payment payment, PgResult result) {
-    PaymentCompletion completion;
+  private PaymentCompletion complete(Long paymentId, PgResult result) {
+    PaymentCompletion completion = paymentProcessor.complete(paymentId, result);
     try {
-      completion = paymentProcessor.complete(payment.getId(), result);
+      cancelIfRequested(completion);
     } catch (RuntimeException e) {
-      log.error(
-          "Failed to record payment result: paymentId={}, status={}",
-          payment.getId(),
-          result.status(),
-          e);
-      throw new BusinessException(ErrorCode.PAYMENT_RESULT_UNKNOWN, e);
-    }
-    try {
-      cancelIfRequested(completion.payment());
-    } catch (RuntimeException e) {
-      log.error("Failed to cancel payment: paymentId={}", payment.getId(), e);
+      log.error("Failed to cancel payment: paymentId={}", paymentId, e);
     }
     return completion;
   }
 
-  private void cancelIfRequested(Payment payment) {
-    if (payment.getStatus() == PaymentStatus.CANCEL_REQUESTED) {
-      cancel(payment.getId());
+  private void cancelIfRequested(PaymentCompletion completion) {
+    if (completion.cancelRequested()) {
+      cancel(completion.payment().getId());
     }
   }
 }

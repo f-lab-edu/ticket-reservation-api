@@ -349,6 +349,40 @@ class ReservationControllerTest {
     then(reservationService).shouldHaveNoInteractions();
   }
 
+  @Test
+  @DisplayName("예약을 취소하면 200과 취소 상태를 반환한다")
+  void returnsCanceledReservation() throws Exception {
+    // given
+    Reservation reservation = reservation();
+    ReflectionTestUtils.setField(reservation, "status", ReservationStatus.CANCELED);
+    given(reservationService.cancel(MEMBER_ID, 10L)).willReturn(reservation);
+
+    // when
+    ResultActions result = cancel("/api/v1/reservations/10/cancel");
+
+    // then
+    result
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.id").value(10))
+        .andExpect(jsonPath("$.status").value("CANCELED"));
+  }
+
+  @Test
+  @DisplayName("취소할 수 없는 예약이면 409와 오류 코드를 반환한다")
+  void returnsConflictWhenNotCancelable() throws Exception {
+    // given
+    given(reservationService.cancel(MEMBER_ID, 10L))
+        .willThrow(new BusinessException(ErrorCode.RESERVATION_NOT_CANCELABLE));
+
+    // when
+    ResultActions result = cancel("/api/v1/reservations/10/cancel");
+
+    // then
+    result
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.code").value("RESERVATION_NOT_CANCELABLE"));
+  }
+
   static Stream<Arguments> invalidFields() {
     return Stream.of(
         arguments("performanceId", null),
@@ -374,6 +408,10 @@ class ReservationControllerTest {
     return mockMvc.perform(
         MockMvcRequestBuilders.get(path)
             .header(HttpHeaders.AUTHORIZATION, "Bearer " + memberToken));
+  }
+
+  private ResultActions cancel(String path) throws Exception {
+    return mockMvc.perform(post(path).header(HttpHeaders.AUTHORIZATION, "Bearer " + memberToken));
   }
 
   private static ReservationDetail detail(ReservationStatus status) {

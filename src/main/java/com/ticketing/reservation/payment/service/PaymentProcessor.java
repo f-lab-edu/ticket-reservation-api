@@ -56,7 +56,7 @@ public class PaymentProcessor {
     Payment payment = paymentRepository.findByIdForUpdate(paymentId).orElseThrow();
     if (payment.getStatus() != PaymentStatus.IN_PROGRESS
         || result.status() == PgResult.Status.PROCESSING) {
-      return new PaymentCompletion(payment, reservation.getStatus());
+      return new PaymentCompletion(payment, reservation.getStatus(), false);
     }
     LocalDateTime checkedAt = now();
     if (result.status() == PgResult.Status.DECLINED) {
@@ -69,7 +69,8 @@ public class PaymentProcessor {
       reservation.failPayment();
       payment.requestCancel(result.approvedAt(), checkedAt);
     }
-    return new PaymentCompletion(payment, reservation.getStatus());
+    return new PaymentCompletion(
+        payment, reservation.getStatus(), payment.getStatus() == PaymentStatus.CANCEL_REQUESTED);
   }
 
   @Transactional
@@ -78,6 +79,13 @@ public class PaymentProcessor {
     if (payment.getStatus() == PaymentStatus.CANCEL_REQUESTED) {
       payment.cancel(canceledAt);
     }
+  }
+
+  @Transactional
+  public boolean tryOccupyForSync(Long paymentId, PaymentStatus status) {
+    LocalDateTime now = now();
+    LocalDateTime nextSyncAt = now.plus(Payment.SYNC_DELAY);
+    return paymentRepository.updateNextSyncAtIfDue(paymentId, status, now, nextSyncAt) == 1;
   }
 
   @Transactional(readOnly = true)
