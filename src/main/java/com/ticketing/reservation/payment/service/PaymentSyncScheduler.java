@@ -6,7 +6,7 @@ import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.concurrent.TimeUnit;
-import java.util.function.LongConsumer;
+import java.util.function.Consumer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -39,14 +39,14 @@ public class PaymentSyncScheduler {
     syncDue(PaymentStatus.CANCEL_REQUESTED, "cancel payment", paymentService::cancel);
   }
 
-  private void syncDue(PaymentStatus status, String action, LongConsumer task) {
+  private void syncDue(PaymentStatus status, String action, Consumer<Long> task) {
     LocalDateTime now = LocalDateTime.now(clock).truncatedTo(ChronoUnit.MICROS);
     paymentRepository
         .findIdsDueForSync(status, now)
         .forEach(paymentId -> run(action, paymentId, status, task));
   }
 
-  private void run(String action, Long paymentId, PaymentStatus status, LongConsumer task) {
+  private void run(String action, Long paymentId, PaymentStatus status, Consumer<Long> task) {
     try {
       if (paymentProcessor.tryOccupyForSync(paymentId, status)) {
         task.accept(paymentId);
