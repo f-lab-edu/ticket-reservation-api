@@ -18,7 +18,8 @@ public interface ReservationRepository extends JpaRepository<Reservation, Long> 
 
   Optional<Reservation> findByIdAndMemberId(Long id, Long memberId);
 
-  boolean existsByIdAndMemberId(Long id, Long memberId);
+  @Query("select r.performanceId from Reservation r where r.id = :id")
+  Optional<Long> findPerformanceIdById(@Param("id") Long id);
 
   @Query("select r.performanceId from Reservation r where r.id = :id and r.memberId = :memberId")
   Optional<Long> findPerformanceIdByIdAndMemberId(
@@ -56,6 +57,19 @@ public interface ReservationRepository extends JpaRepository<Reservation, Long> 
           """,
       nativeQuery = true)
   List<Reservation> findOverdueByIdsForUpdate(
+      @Param("ids") Collection<Long> ids, @Param("now") LocalDateTime now);
+
+  @Query(
+      value =
+          """
+          select /*+ INDEX(reservation PRIMARY) */ * from reservation
+          where id in (:ids)
+            and status = 'PENDING_PAYMENT'
+            and payment_deadline_at <= :now
+          for update skip locked
+          """,
+      nativeQuery = true)
+  List<Reservation> findOverdueByIdsForUpdateSkipLocked(
       @Param("ids") Collection<Long> ids, @Param("now") LocalDateTime now);
 
   @Query(

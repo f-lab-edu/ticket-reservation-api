@@ -274,7 +274,7 @@ Authorization: Bearer {accessToken}
 | `venue` | string | O | 공연 장소 (공백만으로 구성할 수 없음, 100자 이하) |
 | `performanceAt` | string | O | 공연 일시 |
 | `price` | integer | O | 티켓 가격 (0 이상, 4.4.1.2.1) |
-| `totalQuantity` | integer | O | 총 판매 수량 (1 이상, 4.4.1.2.2) |
+| `totalQuantity` | integer | O | 총 판매 수량 (1 이상 100,000 이하, 4.4.1.2.2) |
 | `saleStartAt` | string | O | 판매 시작 일시 (4.4.1.2.3) |
 | `saleEndAt` | string | O | 판매 종료 일시 (4.4.1.2.4, 4.4.1.2.5) |
 

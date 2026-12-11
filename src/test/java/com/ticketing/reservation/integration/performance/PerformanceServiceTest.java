@@ -10,12 +10,11 @@ import com.ticketing.reservation.global.error.ErrorCode;
 import com.ticketing.reservation.global.web.IfMatch;
 import com.ticketing.reservation.integration.TestcontainersConfiguration;
 import com.ticketing.reservation.performance.domain.Performance;
-import com.ticketing.reservation.performance.domain.PerformanceDetail;
 import com.ticketing.reservation.performance.domain.PerformanceInfo;
-import com.ticketing.reservation.performance.domain.PerformanceStock;
+import com.ticketing.reservation.performance.domain.PerformanceSummary;
 import com.ticketing.reservation.performance.domain.SalePeriod;
 import com.ticketing.reservation.performance.repository.PerformanceRepository;
-import com.ticketing.reservation.performance.repository.PerformanceStockRepository;
+import com.ticketing.reservation.performance.repository.TicketRepository;
 import com.ticketing.reservation.performance.service.PerformanceService;
 import java.time.Clock;
 import java.time.LocalDateTime;
@@ -38,7 +37,6 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
-import org.springframework.test.util.ReflectionTestUtils;
 
 @SpringBootTest
 @Import(TestcontainersConfiguration.class)
@@ -48,12 +46,12 @@ class PerformanceServiceTest {
 
   @Autowired private PerformanceService performanceService;
   @Autowired private PerformanceRepository performanceRepository;
-  @Autowired private PerformanceStockRepository stockRepository;
+  @Autowired private TicketRepository ticketRepository;
   @Autowired private Clock clock;
 
   @AfterEach
   void tearDown() {
-    stockRepository.deleteAllInBatch();
+    ticketRepository.deleteAllInBatch();
     performanceRepository.deleteAllInBatch();
   }
 
@@ -69,19 +67,18 @@ class PerformanceServiceTest {
         new PerformanceInfo("공연", "공연장", performanceAt, 50_000, saleStartAt, saleEndAt);
 
     // when
-    PerformanceDetail detail = performanceService.register(info, 100);
+    Performance registered = performanceService.register(info, 100);
 
     // then
-    Long performanceId = detail.performance().getId();
+    Long performanceId = registered.getId();
     Performance saved = performanceRepository.findById(performanceId).orElseThrow();
     assertThat(saved.getTitle()).isEqualTo("공연");
     assertThat(saved.getVenue()).isEqualTo("공연장");
     assertThat(saved.getPerformanceAt()).isEqualTo(performanceAt);
     assertThat(saved.getPrice()).isEqualTo(50_000);
     assertThat(saved.getSalePeriod()).isEqualTo(new SalePeriod(saleStartAt, saleEndAt));
-    PerformanceStock stock = stockRepository.findById(performanceId).orElseThrow();
-    assertThat(stock.getTotalQuantity()).isEqualTo(100);
-    assertThat(stock.getRemainingQuantity()).isEqualTo(100);
+    assertThat(saved.getTotalQuantity()).isEqualTo(100);
+    assertThat(performanceService.getRemainingQuantity(performanceId)).isEqualTo(100);
   }
 
   @Test
@@ -112,9 +109,8 @@ class PerformanceServiceTest {
     assertThat(saved.getPerformanceAt()).isEqualTo(performanceAt);
     assertThat(saved.getPrice()).isEqualTo(60_000);
     assertThat(saved.getSalePeriod()).isEqualTo(new SalePeriod(saleStartAt, saleEndAt));
-    PerformanceStock stock = stockRepository.findById(performance.getId()).orElseThrow();
-    assertThat(stock.getTotalQuantity()).isEqualTo(120);
-    assertThat(stock.getRemainingQuantity()).isEqualTo(120);
+    assertThat(saved.getTotalQuantity()).isEqualTo(120);
+    assertThat(performanceService.getRemainingQuantity(performance.getId())).isEqualTo(120);
   }
 
   @Test
@@ -223,7 +219,7 @@ class PerformanceServiceTest {
     UpdateRequest request = requestFor(performance).totalQuantity(120).build();
 
     // when
-    PerformanceDetail detail =
+    Performance updated =
         performanceService.update(
             performance.getId(), request.info(), request.totalQuantity(), ifMatch(initialVersion));
 
@@ -231,7 +227,7 @@ class PerformanceServiceTest {
     long savedVersion =
         performanceRepository.findById(performance.getId()).orElseThrow().getVersion();
     assertThat(savedVersion).isEqualTo(initialVersion + 1);
-    assertThat(detail.performance().getVersion()).isEqualTo(savedVersion);
+    assertThat(updated.getVersion()).isEqualTo(savedVersion);
   }
 
   @Test
@@ -369,7 +365,8 @@ class PerformanceServiceTest {
   @DisplayName("없는 공연의 잔여 수량을 조회하면 공연 없음 예외가 발생한다")
   void throwsNotFoundWhenGettingStockOfMissingPerformance() {
     // when
-    Throwable thrown = catchThrowable(() -> performanceService.getStock(Long.MAX_VALUE));
+    Throwable thrown =
+        catchThrowable(() -> performanceService.getRemainingQuantity(Long.MAX_VALUE));
 
     // then
     assertThat(thrown)
@@ -437,12 +434,11 @@ class PerformanceServiceTest {
     save("판매 예정", now.plusDays(1), now.plusDays(2), 50);
 
     // when
-    List<PerformanceDetail> details = performanceService.getPerformances(true);
+    List<PerformanceSummary> summaries = performanceService.getPerformances(true);
 
     // then
-    assertThat(details)
-        .extracting(
-            detail -> detail.performance().getId(), detail -> detail.stock().getRemainingQuantity())
+    assertThat(summaries)
+        .extracting(summary -> summary.performance().getId(), PerformanceSummary::remainingQuantity)
         .containsExactly(tuple(onSale.getId(), 100));
   }
 
@@ -453,8 +449,9 @@ class PerformanceServiceTest {
             Performance.create(
                 new PerformanceInfo(
                     title, "공연장", saleEndAt.plusDays(1), 50_000, saleStartAt, saleEndAt),
+                totalQuantity,
                 saleStartAt.minusDays(1)));
-    stockRepository.save(PerformanceStock.create(performance.getId(), totalQuantity));
+    ticketRepository.create(performance.getId(), totalQuantity);
     return performance;
   }
 
@@ -464,7 +461,7 @@ class PerformanceServiceTest {
 
   private PerformanceRequestBuilder requestFor(Performance performance) {
     int totalQuantity =
-        stockRepository.findById(performance.getId()).orElseThrow().getTotalQuantity();
+        performanceRepository.findById(performance.getId()).orElseThrow().getTotalQuantity();
     return new PerformanceRequestBuilder(performance, totalQuantity);
   }
 
@@ -518,8 +515,7 @@ class PerformanceServiceTest {
   private record UpdateRequest(PerformanceInfo info, int totalQuantity) {}
 
   private void reserve(Performance performance, int reservedQuantity) {
-    PerformanceStock stock = stockRepository.findById(performance.getId()).orElseThrow();
-    ReflectionTestUtils.setField(stock, "reservedQuantity", reservedQuantity);
-    stockRepository.save(stock);
+    ticketRepository.delete(
+        ticketRepository.findFreeIdsAfter(performance.getId(), 0, reservedQuantity));
   }
 }

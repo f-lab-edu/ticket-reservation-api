@@ -3,6 +3,7 @@ package com.ticketing.reservation.performance.dto;
 import com.fasterxml.jackson.annotation.JsonFormat;
 import com.ticketing.reservation.performance.domain.Performance;
 import com.ticketing.reservation.performance.domain.PerformanceInfo;
+import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
@@ -15,7 +16,7 @@ public record PerformanceRequest(
     @NotBlank @Size(max = Performance.MAX_VENUE_LENGTH) String venue,
     @NotNull @JsonFormat(pattern = DATE_TIME_PATTERN) LocalDateTime performanceAt,
     @NotNull @PositiveOrZero Integer price,
-    @NotNull @Positive Integer totalQuantity,
+    @NotNull @Positive @Max(Performance.MAX_TOTAL_QUANTITY) Integer totalQuantity,
     @NotNull @JsonFormat(pattern = DATE_TIME_PATTERN) LocalDateTime saleStartAt,
     @NotNull @JsonFormat(pattern = DATE_TIME_PATTERN) LocalDateTime saleEndAt) {
 

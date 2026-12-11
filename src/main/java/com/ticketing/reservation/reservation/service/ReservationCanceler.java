@@ -3,15 +3,16 @@ package com.ticketing.reservation.reservation.service;
 import com.ticketing.reservation.global.error.BusinessException;
 import com.ticketing.reservation.global.error.ErrorCode;
 import com.ticketing.reservation.global.error.RejectedRequestException;
-import com.ticketing.reservation.performance.domain.PerformanceStock;
-import com.ticketing.reservation.performance.repository.PerformanceRepository;
-import com.ticketing.reservation.performance.service.PerformanceStockLocker;
+import com.ticketing.reservation.performance.domain.Performance;
+import com.ticketing.reservation.performance.service.PerformanceLocker;
+import com.ticketing.reservation.performance.service.PerformanceTickets;
 import com.ticketing.reservation.reservation.domain.Reservation;
 import com.ticketing.reservation.reservation.domain.ReservationStatus;
 import com.ticketing.reservation.reservation.repository.ReservationRepository;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
+import java.util.List;
 import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -25,20 +26,20 @@ public class ReservationCanceler {
   private static final Logger log = LoggerFactory.getLogger(ReservationCanceler.class);
 
   private final ReservationRepository reservationRepository;
-  private final PerformanceRepository performanceRepository;
-  private final PerformanceStockLocker stockLocker;
+  private final PerformanceLocker performanceLocker;
+  private final PerformanceTickets tickets;
   private final PaymentCanceler paymentCanceler;
   private final Clock clock;
 
   public ReservationCanceler(
       ReservationRepository reservationRepository,
-      PerformanceRepository performanceRepository,
-      PerformanceStockLocker stockLocker,
+      PerformanceLocker performanceLocker,
+      PerformanceTickets tickets,
       PaymentCanceler paymentCanceler,
       Clock clock) {
     this.reservationRepository = reservationRepository;
-    this.performanceRepository = performanceRepository;
-    this.stockLocker = stockLocker;
+    this.performanceLocker = performanceLocker;
+    this.tickets = tickets;
     this.paymentCanceler = paymentCanceler;
     this.clock = clock;
   }
@@ -49,14 +50,12 @@ public class ReservationCanceler {
         reservationRepository
             .findPerformanceIdByIdAndMemberId(reservationId, memberId)
             .orElseThrow(() -> new BusinessException(ErrorCode.RESERVATION_NOT_FOUND));
-    PerformanceStock stock = stockLocker.lockAndExpireOverdue(performanceId);
+    Performance performance = performanceLocker.lockSharedAndExpireOverdue(performanceId);
     Reservation reservation = lockReservation(reservationId);
     ReservationStatus previous = reservation.getStatus();
-    LocalDateTime performanceAt =
-        performanceRepository.findById(performanceId).orElseThrow().getPerformanceAt();
     LocalDateTime now = now();
-    reservation.cancel(now, performanceAt);
-    stock.release(reservation.getQuantity());
+    reservation.cancel(now, performance.getPerformanceAt());
+    tickets.release(performanceId, List.of(reservationId), reservation.getQuantity());
     Optional<Long> paymentIdToCancel =
         previous == ReservationStatus.CONFIRMED
             ? Optional.of(paymentCanceler.markCancelRequested(reservationId, now))
