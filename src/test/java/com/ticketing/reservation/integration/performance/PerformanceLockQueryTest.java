@@ -61,13 +61,11 @@ class PerformanceLockQueryTest {
   }
 
   private Performance save() {
-    Performance performance =
-        performanceRepository.save(
-            Performance.create(
-                new PerformanceInfo(
-                    "공연", "공연장", NOW.plusDays(30), 50_000, NOW.minusDays(1), NOW.plusDays(1)),
-                100,
-                NOW.minusDays(2)));
-    return performance;
+    return performanceRepository.save(
+        Performance.create(
+            new PerformanceInfo(
+                "공연", "공연장", NOW.plusDays(30), 50_000, NOW.minusDays(1), NOW.plusDays(1)),
+            100,
+            NOW.minusDays(2)));
   }
 }
