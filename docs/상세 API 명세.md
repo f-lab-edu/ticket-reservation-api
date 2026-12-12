@@ -58,7 +58,7 @@
 | `IF_MATCH_REQUIRED` | 428 | If-Match 헤더에 조회 시 받은 ETag 하나를 포함해야 합니다. | - |
 | `STOCK_BUSY` | 503 | 요청이 많아 처리하지 못했습니다. 잠시 후 다시 시도해 주세요. | - |
 | `NOT_ON_SALE` | 409 | 판매 기간이 아닌 공연입니다. | - |
-| `INSUFFICIENT_STOCK` | 409 | 잔여 판매 수량이 부족합니다. | `remainingQuantity` (integer): 처리 시점의 잔여 판매 수량 |
+| `INSUFFICIENT_STOCK` | 409 | 잔여 판매 수량이 부족합니다. | `remainingQuantity` (integer): 처리 시점에 확보할 수 있었던 잔여 판매 수량. 동시에 처리 중인 다른 예약이 확보한 수량은 제외 |
 | `RESERVATION_NOT_FOUND` | 404 | 예약을 찾을 수 없습니다. | - |
 | `CANCELLATION_PERIOD_ENDED` | 409 | 공연 일시가 지나 예약을 취소할 수 없습니다. | - |
 | `RESERVATION_NOT_CANCELABLE` | 409 | 결제 대기 또는 예약 확정 상태의 예약만 취소할 수 있습니다. | - |
@@ -274,7 +274,7 @@ Authorization: Bearer {accessToken}
 | `venue` | string | O | 공연 장소 (공백만으로 구성할 수 없음, 100자 이하) |
 | `performanceAt` | string | O | 공연 일시 |
 | `price` | integer | O | 티켓 가격 (0 이상, 4.4.1.2.1) |
-| `totalQuantity` | integer | O | 총 판매 수량 (1 이상, 4.4.1.2.2) |
+| `totalQuantity` | integer | O | 총 판매 수량 (1 이상 100,000 이하, 4.4.1.2.2) |
 | `saleStartAt` | string | O | 판매 시작 일시 (4.4.1.2.3) |
 | `saleEndAt` | string | O | 판매 종료 일시 (4.4.1.2.4, 4.4.1.2.5) |
 
@@ -467,7 +467,7 @@ If-Match: "0"
 | `TOTAL_QUANTITY_BELOW_RESERVED` | 409 | 총 판매 수량이 이미 예약된 수량보다 적음. 처리 시점의 예약 수량을 `reservedQuantity`로 함께 반환 (4.8.1.2.3.1) |
 | `PERFORMANCE_MODIFIED` | 412 | `If-Match`가 현재 공연 정보의 `ETag`와 일치하지 않음 (다른 수정이 먼저 반영됨) |
 | `IF_MATCH_REQUIRED` | 428 | `If-Match` 헤더가 없거나, `*`가 들어 있거나, 형식에 맞는 ETag가 정확히 하나가 아님 |
-| `STOCK_BUSY` | 503 | 같은 공연의 예약·수정 요청이 몰려 재고 락을 3초 안에 얻지 못했거나, 결제 처리 중인 만료 대상 예약의 락을 3초 안에 얻지 못함 |
+| `STOCK_BUSY` | 503 | 같은 공연에서 처리 중인 예약 신청·예약 취소·예약 만료 처리나 다른 관리자의 공연 정보 수정이 완료되지 않아 공연 락을 3초 안에 얻지 못했거나, 결제 처리 중인 만료 대상 예약의 락을 3초 안에 얻지 못함 |
 
 ```json
 {
@@ -583,8 +583,8 @@ If-Match: "0"
 | - | 400 | 요청값이 필수 여부·형식·조건을 만족하지 않음 (`quantity` < 1 포함) |
 | `PERFORMANCE_NOT_FOUND` | 404 | 공연이 존재하지 않음 |
 | `NOT_ON_SALE` | 409 | 판매 시작 일시 ≤ 현재 시각 < 판매 종료 일시를 만족하지 않음 |
-| `INSUFFICIENT_STOCK` | 409 | 예약 수량 > 잔여 판매 수량. 처리 시점의 잔여 판매 수량을 `remainingQuantity`로 함께 반환 (4.9.1.1.3) |
-| `STOCK_BUSY` | 503 | 같은 공연의 예약·수정 요청이 몰려 재고 락을 3초 안에 얻지 못했거나, 결제 처리 중인 만료 대상 예약의 락을 3초 안에 얻지 못함 |
+| `INSUFFICIENT_STOCK` | 409 | 예약 수량 > 잔여 판매 수량. 처리 시점에 확보할 수 있었던 잔여 판매 수량(동시에 처리 중인 다른 예약이 확보한 수량 제외)을 `remainingQuantity`로 함께 반환 (4.9.1.1.3) |
+| `STOCK_BUSY` | 503 | 같은 공연의 공연 정보 수정이 진행 중이라 공연 락을 3초 안에 얻지 못함 |
 
 ```json
 {
@@ -770,6 +770,7 @@ If-Match: "0"
 | `PAYMENT_IN_PROGRESS` | 409 | 같은 예약의 결제가 진행 중임 (4.13.1.4) |
 | `RESERVATION_NOT_PAYABLE` | 409 | 예약 확정 등 결제 대기가 아닌 예약임 |
 | `PAYMENT_DEADLINE_PASSED` | 409 | 현재 시각 ≥ 결제 제한 시각이거나 이미 만료된 예약임 (4.13.1.1) |
+| `STOCK_BUSY` | 503 | 같은 공연의 공연 정보 수정이 진행 중이라 공연 락을 3초 안에 얻지 못함 |
 | `PAYMENT_FAILED` | 402 | PG사가 결제를 거절함. 예약은 결제 대기로 돌아가며 결제 제한 시각 전까지 다시 결제할 수 있음. 실패 사유를 `failureReason`으로 함께 반환 (4.13.1.3) |
 | `PAYMENT_RESULT_UNKNOWN` | 503 | PG사 응답을 받지 못했거나, PG사가 처리 중이라고 응답했거나, 결제 결과를 반영하지 못해 결과를 알 수 없음. 예약은 결과가 확인될 때까지 결제 중으로 남음 (4.13.1.4.1) |
 | `PAYMENT_CANCELED` | 409 | 입장 제한 시각 이후 결제 승인을 받음. 예약은 만료되고 결제는 취소됨. PG사 취소 요청이 실패해도 같은 오류를 반환하며, 취소는 시스템이 다시 요청함 (4.13.1.8) |
@@ -794,8 +795,9 @@ If-Match: "0"
 |---|---|---|
 | 1 | 요청 파싱·형식 오류 | 요청값 형식 오류 (`400`, 코드 없음) |
 | 2 | 대상 리소스 확인 | `RESERVATION_NOT_FOUND` |
-| 3 | 상태 기반 업무 규칙 | `PAYMENT_IN_PROGRESS`, `PAYMENT_DEADLINE_PASSED`, `RESERVATION_NOT_PAYABLE` |
-| 4 | 결제 결과 | `PAYMENT_FAILED`, `PAYMENT_RESULT_UNKNOWN`, `PAYMENT_CANCELED` |
+| 3 | 처리 혼잡 | `STOCK_BUSY` |
+| 4 | 상태 기반 업무 규칙 | `PAYMENT_IN_PROGRESS`, `PAYMENT_DEADLINE_PASSED`, `RESERVATION_NOT_PAYABLE` |
+| 5 | 결제 결과 | `PAYMENT_FAILED`, `PAYMENT_RESULT_UNKNOWN`, `PAYMENT_CANCELED` |
 
 ### 5.5. 예약 취소
 
@@ -833,7 +835,7 @@ If-Match: "0"
 | `CANCELLATION_PERIOD_ENDED` | 409 | 현재 시각 ≥ 공연 일시 (4.12.1.1) |
 | `PAYMENT_IN_PROGRESS` | 409 | 결제가 진행 중인 예약임 (4.12.1.2.3) |
 | `RESERVATION_NOT_CANCELABLE` | 409 | 이미 취소·만료된 예약이거나, 결제 제한 시각이 지난 결제 대기 예약임 (4.12.1.5) |
-| `STOCK_BUSY` | 503 | 같은 공연의 요청이 몰려 재고 락을 3초 안에 얻지 못했거나, 결제 처리 중인 예약의 락을 3초 안에 얻지 못함 |
+| `STOCK_BUSY` | 503 | 같은 공연의 공연 정보 수정이 진행 중이라 공연 락을 3초 안에 얻지 못했거나, 결제 처리 중이거나 다른 요청이 처리 중인 예약의 락을 3초 안에 얻지 못함 |
 
 오류가 여러 개 해당하면 아래 우선순위가 높은(숫자가 작은) 그룹의 오류를 먼저 반환합니다.
 

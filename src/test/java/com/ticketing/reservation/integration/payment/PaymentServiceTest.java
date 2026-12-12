@@ -1,6 +1,7 @@
 package com.ticketing.reservation.integration.payment;
 
 import static com.ticketing.reservation.integration.ConcurrencyTestSupport.runBlockedByOtherTransactionLock;
+import static com.ticketing.reservation.integration.ConcurrencyTestSupport.runWhileOtherTransactionHoldsLock;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.mockito.ArgumentMatchers.any;
@@ -13,6 +14,7 @@ import static org.mockito.Mockito.times;
 
 import com.ticketing.reservation.global.error.BusinessException;
 import com.ticketing.reservation.global.error.ErrorCode;
+import com.ticketing.reservation.global.web.IfMatch;
 import com.ticketing.reservation.integration.TestcontainersConfiguration;
 import com.ticketing.reservation.member.domain.Member;
 import com.ticketing.reservation.member.repository.MemberRepository;
@@ -29,10 +31,11 @@ import com.ticketing.reservation.payment.service.PaymentService;
 import com.ticketing.reservation.payment.service.PaymentSyncScheduler;
 import com.ticketing.reservation.performance.domain.Performance;
 import com.ticketing.reservation.performance.domain.PerformanceInfo;
-import com.ticketing.reservation.performance.domain.PerformanceStock;
 import com.ticketing.reservation.performance.repository.PerformanceRepository;
-import com.ticketing.reservation.performance.repository.PerformanceStockRepository;
-import com.ticketing.reservation.performance.service.PerformanceStockLocker;
+import com.ticketing.reservation.performance.repository.TicketRepository;
+import com.ticketing.reservation.performance.service.PerformanceLocker;
+import com.ticketing.reservation.performance.service.PerformanceService;
+import com.ticketing.reservation.performance.service.PerformanceTickets;
 import com.ticketing.reservation.reservation.domain.Reservation;
 import com.ticketing.reservation.reservation.domain.ReservationStatus;
 import com.ticketing.reservation.reservation.repository.ReservationRepository;
@@ -68,12 +71,14 @@ class PaymentServiceTest {
   @Autowired private PaymentRepository paymentRepository;
   @Autowired private ReservationRepository reservationRepository;
   @Autowired private PerformanceRepository performanceRepository;
-  @Autowired private PerformanceStockRepository stockRepository;
+  @Autowired private TicketRepository ticketRepository;
+  @Autowired private PerformanceTickets tickets;
   @Autowired private MemberRepository memberRepository;
   @Autowired private ReservationExpiryScheduler expiryScheduler;
   @Autowired private PaymentSyncScheduler paymentSyncScheduler;
   @Autowired private Clock clock;
-  @Autowired private PerformanceStockLocker stockLocker;
+  @Autowired private PerformanceLocker performanceLocker;
+  @Autowired private PerformanceService performanceService;
   @Autowired private PlatformTransactionManager transactionManager;
   @Autowired private JdbcTemplate jdbcTemplate;
 
@@ -91,8 +96,8 @@ class PaymentServiceTest {
   @AfterEach
   void tearDown() {
     paymentRepository.deleteAllInBatch();
+    ticketRepository.deleteAllInBatch();
     reservationRepository.deleteAllInBatch();
-    stockRepository.deleteAllInBatch();
     performanceRepository.deleteAllInBatch();
     memberRepository.deleteAllInBatch();
   }
@@ -308,6 +313,25 @@ class PaymentServiceTest {
   }
 
   @Test
+  @DisplayName("공연 정보 수정이 공연 락을 제한 시간 넘게 쥐고 있으면 결제를 재고 혼잡 오류로 거절한다")
+  void rejectsPaymentWhenPerformanceLockTimesOut() throws Exception {
+    // given
+    Reservation reservation = reserve(1);
+
+    // when
+    Throwable thrown =
+        runWhileOtherTransactionHoldsLock(
+            transactionManager,
+            () -> performanceRepository.findByIdForUpdate(performance.getId()),
+            () -> catchThrowable(() -> paymentService.pay(memberId, reservation.getId())));
+
+    // then
+    assertThat(thrown).satisfies(hasErrorCode(ErrorCode.STOCK_BUSY));
+    assertThat(storedStatusOf(reservation)).isEqualTo(ReservationStatus.PENDING_PAYMENT);
+    then(paymentGateway).shouldHaveNoInteractions();
+  }
+
+  @Test
   @DisplayName("결제 제한 시각 직전에 시작한 결제와 만료 처리가 겹치면 그 예약만 만료하지 않는다")
   void doesNotExpireWhenPaymentStartsBeforeExpiry() throws Exception {
     // given
@@ -321,10 +345,18 @@ class PaymentServiceTest {
         transactionManager,
         jdbcTemplate,
         () -> processor.start(memberId, reservation.getId()),
-        () -> {
-          expiryScheduler.expireOverdue();
-          return null;
-        });
+        () ->
+            performanceService.update(
+                performance.getId(),
+                new PerformanceInfo(
+                    performance.getTitle(),
+                    performance.getVenue(),
+                    performance.getPerformanceAt(),
+                    performance.getPrice(),
+                    performance.getSalePeriod().saleStartAt(),
+                    performance.getSalePeriod().saleEndAt()),
+                performance.getTotalQuantity(),
+                IfMatch.parse(IfMatch.eTagOf(performance.getVersion()))));
 
     // then
     assertThat(storedStatusOf(reservation)).isEqualTo(ReservationStatus.PAYMENT_IN_PROGRESS);
@@ -346,7 +378,7 @@ class PaymentServiceTest {
         runBlockedByOtherTransactionLock(
             transactionManager,
             jdbcTemplate,
-            () -> stockLocker.tryLockAndExpireOverdueBatch(performance.getId()),
+            () -> performanceLocker.tryLockAndExpireOverdueBatch(performance.getId()),
             () ->
                 catchThrowable(
                     () ->
@@ -792,10 +824,10 @@ class PaymentServiceTest {
   }
 
   private Reservation reserveAt(LocalDateTime reservedAt, int quantity) {
-    PerformanceStock stock = stockRepository.findById(performance.getId()).orElseThrow();
-    stock.reserve(quantity);
-    stockRepository.save(stock);
-    return Reservation.create(memberId, performance, quantity, reservedAt);
+    Reservation saved =
+        reservationRepository.save(Reservation.create(memberId, performance, quantity, reservedAt));
+    tickets.assign(saved.getId(), tickets.take(performance.getId(), quantity));
+    return saved;
   }
 
   private Reservation inProgressPastDeadline(int quantity) {
@@ -883,7 +915,7 @@ class PaymentServiceTest {
   }
 
   private int remaining() {
-    return stockRepository.findById(performance.getId()).orElseThrow().getRemainingQuantity();
+    return tickets.countFreeTickets(performance.getId());
   }
 
   private LocalDateTime now() {
@@ -901,8 +933,9 @@ class PaymentServiceTest {
                     50_000,
                     performanceAt.minusDays(3),
                     performanceAt.minusDays(1)),
+                100,
                 performanceAt.minusDays(4)));
-    stockRepository.save(PerformanceStock.create(saved.getId(), 100));
+    ticketRepository.create(saved.getId(), 100);
     return saved;
   }
 

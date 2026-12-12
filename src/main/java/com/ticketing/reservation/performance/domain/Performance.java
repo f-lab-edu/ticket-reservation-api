@@ -8,12 +8,14 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import java.time.LocalDateTime;
+import java.util.Map;
 
 @Entity
 public class Performance {
 
   public static final int MAX_TITLE_LENGTH = 100;
   public static final int MAX_VENUE_LENGTH = 100;
+  public static final int MAX_TOTAL_QUANTITY = 100_000;
 
   @Id
   @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -27,6 +29,8 @@ public class Performance {
 
   private int price;
 
+  private int totalQuantity;
+
   @Embedded private SalePeriod salePeriod;
 
   private long version;
@@ -34,20 +38,26 @@ public class Performance {
   protected Performance() {}
 
   private Performance(
-      String title, String venue, LocalDateTime performanceAt, int price, SalePeriod salePeriod) {
+      String title,
+      String venue,
+      LocalDateTime performanceAt,
+      int price,
+      int totalQuantity,
+      SalePeriod salePeriod) {
     this.title = title;
     this.venue = venue;
     this.performanceAt = performanceAt;
     this.price = price;
+    this.totalQuantity = totalQuantity;
     this.salePeriod = salePeriod;
   }
 
-  public static Performance create(PerformanceInfo info, LocalDateTime now) {
+  public static Performance create(PerformanceInfo info, int totalQuantity, LocalDateTime now) {
     SalePeriod salePeriod = new SalePeriod(info.saleStartAt(), info.saleEndAt());
     validateSaleStartAt(salePeriod, now);
     validateSaleEndBeforePerformance(salePeriod, info.performanceAt());
     return new Performance(
-        info.title(), info.venue(), info.performanceAt(), info.price(), salePeriod);
+        info.title(), info.venue(), info.performanceAt(), info.price(), totalQuantity, salePeriod);
   }
 
   private void validateUpdatable(
@@ -67,8 +77,8 @@ public class Performance {
   }
 
   public ValidatedUpdate validateUpdate(
-      PerformanceInfo changes, boolean hasReservation, LocalDateTime now) {
-    validateUpdatable(changes.performanceAt(), changes.saleStartAt(), hasReservation, now);
+      PerformanceInfo changes, int totalQuantity, int reservedQuantity, LocalDateTime now) {
+    validateUpdatable(changes.performanceAt(), changes.saleStartAt(), reservedQuantity > 0, now);
 
     SalePeriod newSalePeriod = new SalePeriod(changes.saleStartAt(), changes.saleEndAt());
     boolean performanceAtChanged = !changes.performanceAt().isEqual(this.performanceAt);
@@ -85,7 +95,11 @@ public class Performance {
       throw new RejectedRequestException(ErrorCode.INVALID_SALE_END_AT);
     }
     validateSaleEndBeforePerformance(newSalePeriod, changes.performanceAt());
-    return new ValidatedUpdate(changes, newSalePeriod);
+    if (totalQuantity < reservedQuantity) {
+      throw new RejectedRequestException(
+          ErrorCode.TOTAL_QUANTITY_BELOW_RESERVED, Map.of("reservedQuantity", reservedQuantity));
+    }
+    return new ValidatedUpdate(changes, newSalePeriod, totalQuantity);
   }
 
   public void update(ValidatedUpdate update) {
@@ -95,6 +109,7 @@ public class Performance {
     this.venue = changes.venue();
     this.performanceAt = changes.performanceAt();
     this.price = changes.price();
+    this.totalQuantity = update.totalQuantity();
     this.salePeriod = update.salePeriod();
     this.version++;
   }
@@ -132,6 +147,10 @@ public class Performance {
     return price;
   }
 
+  public int getTotalQuantity() {
+    return totalQuantity;
+  }
+
   public SalePeriod getSalePeriod() {
     return salePeriod;
   }
@@ -144,10 +163,12 @@ public class Performance {
 
     private final PerformanceInfo changes;
     private final SalePeriod salePeriod;
+    private final int totalQuantity;
 
-    private ValidatedUpdate(PerformanceInfo changes, SalePeriod salePeriod) {
+    private ValidatedUpdate(PerformanceInfo changes, SalePeriod salePeriod, int totalQuantity) {
       this.changes = changes;
       this.salePeriod = salePeriod;
+      this.totalQuantity = totalQuantity;
     }
 
     private PerformanceInfo changes() {
@@ -156,6 +177,10 @@ public class Performance {
 
     private SalePeriod salePeriod() {
       return salePeriod;
+    }
+
+    private int totalQuantity() {
+      return totalQuantity;
     }
   }
 }

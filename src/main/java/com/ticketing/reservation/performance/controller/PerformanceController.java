@@ -2,7 +2,7 @@ package com.ticketing.reservation.performance.controller;
 
 import com.ticketing.reservation.global.web.ApiPaths;
 import com.ticketing.reservation.global.web.IfMatch;
-import com.ticketing.reservation.performance.domain.PerformanceDetail;
+import com.ticketing.reservation.performance.domain.Performance;
 import com.ticketing.reservation.performance.dto.PerformanceDetailResponse;
 import com.ticketing.reservation.performance.dto.PerformanceListResponse;
 import com.ticketing.reservation.performance.dto.PerformanceRequest;
@@ -48,7 +48,8 @@ public class PerformanceController {
 
   @GetMapping("/{performanceId}/stock")
   public PerformanceStockResponse getStock(@PathVariable Long performanceId) {
-    return PerformanceStockResponse.from(performanceService.getStock(performanceId));
+    return new PerformanceStockResponse(
+        performanceId, performanceService.getRemainingQuantity(performanceId));
   }
 
   @PutMapping("/{performanceId}")
@@ -72,9 +73,9 @@ public class PerformanceController {
   }
 
   private static ResponseEntity<PerformanceDetailResponse> withETag(
-      HttpStatus status, PerformanceDetail detail) {
+      HttpStatus status, Performance performance) {
     return ResponseEntity.status(status)
-        .eTag(IfMatch.eTagOf(detail.performance().getVersion()))
-        .body(PerformanceDetailResponse.from(detail));
+        .eTag(IfMatch.eTagOf(performance.getVersion()))
+        .body(PerformanceDetailResponse.from(performance));
   }
 }

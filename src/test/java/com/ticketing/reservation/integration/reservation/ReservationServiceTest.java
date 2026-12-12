@@ -17,12 +17,12 @@ import com.ticketing.reservation.member.domain.Member;
 import com.ticketing.reservation.member.repository.MemberRepository;
 import com.ticketing.reservation.performance.domain.Performance;
 import com.ticketing.reservation.performance.domain.PerformanceInfo;
-import com.ticketing.reservation.performance.domain.PerformanceStock;
 import com.ticketing.reservation.performance.repository.PerformanceRepository;
-import com.ticketing.reservation.performance.repository.PerformanceStockRepository;
+import com.ticketing.reservation.performance.repository.TicketRepository;
 import com.ticketing.reservation.performance.service.OverdueReservationExpirer;
+import com.ticketing.reservation.performance.service.PerformanceLocker;
 import com.ticketing.reservation.performance.service.PerformanceService;
-import com.ticketing.reservation.performance.service.PerformanceStockLocker;
+import com.ticketing.reservation.performance.service.PerformanceTickets;
 import com.ticketing.reservation.reservation.config.ReservationExpiryProperties;
 import com.ticketing.reservation.reservation.domain.Reservation;
 import com.ticketing.reservation.reservation.domain.ReservationDetail;
@@ -53,7 +53,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -66,9 +65,10 @@ class ReservationServiceTest {
   @Autowired private PerformanceService performanceService;
   @Autowired private ReservationRepository reservationRepository;
   @Autowired private PerformanceRepository performanceRepository;
-  @Autowired private PerformanceStockRepository stockRepository;
+  @Autowired private TicketRepository ticketRepository;
+  @Autowired private PerformanceTickets tickets;
   @Autowired private MemberRepository memberRepository;
-  @Autowired private PerformanceStockLocker stockLocker;
+  @Autowired private PerformanceLocker performanceLocker;
   @Autowired private ReservationCanceler reservationCanceler;
   @Autowired private PaymentCanceler paymentCanceler;
   @Autowired private OverdueReservationExpirer overdueReservationExpirer;
@@ -88,8 +88,8 @@ class ReservationServiceTest {
 
   @AfterEach
   void tearDown() {
+    ticketRepository.deleteAllInBatch();
     reservationRepository.deleteAllInBatch();
-    stockRepository.deleteAllInBatch();
     performanceRepository.deleteAllInBatch();
     memberRepository.deleteAllInBatch();
   }
@@ -158,7 +158,7 @@ class ReservationServiceTest {
     Throwable thrown =
         runWhileOtherTransactionHoldsLock(
             transactionManager,
-            () -> stockRepository.findByIdForUpdate(performance.getId()),
+            () -> performanceRepository.findByIdForUpdate(performance.getId()),
             () ->
                 catchThrowable(() -> reservationService.reserve(memberId, performance.getId(), 1)));
 
@@ -169,8 +169,8 @@ class ReservationServiceTest {
   }
 
   @Test
-  @DisplayName("예약 신청 시 만료 대상 예약의 락을 제한 시간 안에 획득하지 못하면 재고 혼잡 오류를 반환한다")
-  void rejectsWhenOverdueReservationLockTimesOut() throws Exception {
+  @DisplayName("예약 신청은 다른 요청이 잠근 만료 대상 예약을 기다리지 않고 건너뛴다")
+  void reserveSkipsOverdueReservationLockedByOthers() throws Exception {
     // given
     Performance performance = save(now.minusDays(1), now.plusDays(1), 100, 0);
     Reservation overdue = saveOverdue(performance, 1);
@@ -184,10 +184,9 @@ class ReservationServiceTest {
                 catchThrowable(() -> reservationService.reserve(memberId, performance.getId(), 1)));
 
     // then
-    assertThat(thrown).satisfies(hasErrorCode(ErrorCode.STOCK_BUSY));
+    assertThat(thrown).isNull();
     assertThat(storedStatusOf(overdue)).isEqualTo(ReservationStatus.PENDING_PAYMENT);
-    assertThat(remainingOf(performance)).isEqualTo(99);
-    assertThat(reservationRepository.count()).isOne();
+    assertThat(remainingOf(performance)).isEqualTo(98);
   }
 
   @Test
@@ -200,7 +199,7 @@ class ReservationServiceTest {
     Throwable thrown =
         runWhileOtherTransactionHoldsLock(
             transactionManager,
-            () -> stockRepository.findByIdForUpdate(performance.getId()),
+            () -> performanceRepository.findByIdForUpdate(performance.getId()),
             () ->
                 catchThrowable(
                     () ->
@@ -215,8 +214,7 @@ class ReservationServiceTest {
     assertThat(thrown).satisfies(hasErrorCode(ErrorCode.STOCK_BUSY));
     assertThat(performanceRepository.findById(performance.getId()).orElseThrow().getVersion())
         .isEqualTo(performance.getVersion());
-    assertThat(stockRepository.findById(performance.getId()).orElseThrow().getTotalQuantity())
-        .isEqualTo(100);
+    assertThat(totalQuantityOf(performance)).isEqualTo(100);
   }
 
   @Test
@@ -249,15 +247,14 @@ class ReservationServiceTest {
   }
 
   @Test
-  @DisplayName("같은 공연에 처리 중인 예약이 있으면 다음 예약은 기다렸다가 성공한다")
-  void waitsForStockLockOnSamePerformance() throws Exception {
+  @DisplayName("같은 공연에 처리 중인 예약이 있어도 다음 예약은 기다리지 않고 성공한다")
+  void reservesSamePerformanceWithoutWaiting() throws Exception {
     // given
     Performance performance = save(now.minusDays(1), now.plusDays(1), 100, 0);
 
     // when
-    runBlockedByOtherTransactionLock(
+    runWhileOtherTransactionHoldsLock(
         transactionManager,
-        jdbcTemplate,
         () -> reservationService.reserve(memberId, performance.getId(), 1),
         () -> reservationService.reserve(memberId, performance.getId(), 1));
 
@@ -428,9 +425,8 @@ class ReservationServiceTest {
 
     // then
     assertThat(thrown).satisfies(hasErrorCode(ErrorCode.TOTAL_QUANTITY_BELOW_RESERVED));
-    PerformanceStock stock = stockRepository.findById(performance.getId()).orElseThrow();
-    assertThat(stock.getTotalQuantity()).isEqualTo(100);
-    assertThat(stock.getRemainingQuantity()).isEqualTo(10);
+    assertThat(totalQuantityOf(performance)).isEqualTo(100);
+    assertThat(performanceService.getRemainingQuantity(performance.getId())).isEqualTo(10);
   }
 
   @Test
@@ -481,8 +477,7 @@ class ReservationServiceTest {
     assertThat(thrown).satisfies(hasErrorCode(expected));
     assertThat(performanceRepository.findById(performance.getId()).orElseThrow().getVersion())
         .isEqualTo(performance.getVersion());
-    assertThat(stockRepository.findById(performance.getId()).orElseThrow().getTotalQuantity())
-        .isEqualTo(100);
+    assertThat(totalQuantityOf(performance)).isEqualTo(100);
   }
 
   static Stream<Arguments> ruleViolationsAfterReservation() {
@@ -622,8 +617,7 @@ class ReservationServiceTest {
     assertThat(stored.getTitle()).isEqualTo(performance.getTitle());
     assertThat(stored.getVersion()).isEqualTo(performance.getVersion());
     assertThat(storedStatusOf(overdue)).isEqualTo(ReservationStatus.EXPIRED);
-    assertThat(stockRepository.findById(performance.getId()).orElseThrow().getReservedQuantity())
-        .isEqualTo(5);
+    assertThat(reservedQuantityOf(performance)).isEqualTo(5);
   }
 
   @ParameterizedTest(name = "{0}")
@@ -646,10 +640,9 @@ class ReservationServiceTest {
 
     // then
     Performance saved = performanceRepository.findById(performance.getId()).orElseThrow();
-    PerformanceStock stock = stockRepository.findById(performance.getId()).orElseThrow();
     assertThat(saved.getSalePeriod().saleStartAt()).isEqualTo(saleStartAt);
-    assertThat(stock.getTotalQuantity()).isEqualTo(totalQuantity);
-    assertThat(stock.getReservedQuantity()).isZero();
+    assertThat(saved.getTotalQuantity()).isEqualTo(totalQuantity);
+    assertThat(reservedQuantityOf(performance)).isZero();
   }
 
   static Stream<Arguments> expiredReservationUpdateCases() {
@@ -707,7 +700,7 @@ class ReservationServiceTest {
     // when
     runWhileOtherTransactionHoldsLock(
         transactionManager,
-        () -> stockRepository.findByIdForUpdate(lockedPerformance.getId()),
+        () -> performanceRepository.findByIdForUpdate(lockedPerformance.getId()),
         () ->
             assertTimeout(
                 lockWaitTimeout.dividedBy(2),
@@ -719,21 +712,50 @@ class ReservationServiceTest {
   }
 
   @Test
-  @DisplayName("스케줄러와 예약 신청이 같은 예약을 동시에 만료해도 재고를 중복으로 복구하지 않는다")
-  void releasesExpiredQuantityOnceUnderConcurrency() throws Exception {
+  @DisplayName("스케줄러가 티켓을 돌려주는 중에도 같은 공연의 예약은 기다리지 않는다")
+  void reservesWhileSchedulerReleasesTickets() throws Exception {
     // given
     Performance performance = save(now.minusDays(1), now.plusDays(1), 10, 0);
     saveOverdue(performance, 3);
 
     // when
-    runBlockedByOtherTransactionLock(
-        transactionManager,
-        jdbcTemplate,
-        () -> stockLocker.tryLockAndExpireOverdueBatch(performance.getId()),
-        () -> reservationService.reserve(memberId, performance.getId(), 1));
+    Reservation reserved =
+        runWhileOtherTransactionHoldsLock(
+            transactionManager,
+            () -> performanceLocker.tryLockAndExpireOverdueBatch(performance.getId()),
+            () -> reservationService.reserve(memberId, performance.getId(), 1));
 
     // then
+    assertThat(storedStatusOf(reserved)).isEqualTo(ReservationStatus.PENDING_PAYMENT);
     assertThat(remainingOf(performance)).isEqualTo(9);
+  }
+
+  @Test
+  @DisplayName("스케줄러는 다른 요청이 잠근 만료 대상 예약을 기다리지 않고 건너뛴다")
+  void schedulerSkipsOverdueReservationLockedByOthers() throws Exception {
+    // given
+    Performance performance = save(now.minusDays(1), now.plusDays(1), 10, 0);
+    Reservation locked = saveOverdue(performance, 1);
+    Reservation unlocked = saveOverdue(performance, 2);
+
+    // when
+    Throwable thrown =
+        runWhileOtherTransactionHoldsLock(
+            transactionManager,
+            () -> reservationRepository.findByIdForUpdate(locked.getId()),
+            () ->
+                catchThrowable(
+                    () ->
+                        new TransactionTemplate(transactionManager)
+                            .execute(
+                                s ->
+                                    performanceLocker.tryLockAndExpireOverdueBatch(
+                                        performance.getId()))));
+
+    // then
+    assertThat(thrown).isNull();
+    assertThat(storedStatusOf(locked)).isEqualTo(ReservationStatus.PENDING_PAYMENT);
+    assertThat(storedStatusOf(unlocked)).isEqualTo(ReservationStatus.EXPIRED);
   }
 
   @Test
@@ -747,7 +769,7 @@ class ReservationServiceTest {
     runBlockedByOtherTransactionLock(
         transactionManager,
         jdbcTemplate,
-        () -> stockLocker.tryLockAndExpireOverdueBatch(performance.getId()),
+        () -> performanceLocker.tryLockAndExpireOverdueBatch(performance.getId()),
         () ->
             performanceService.update(
                 performance.getId(),
@@ -756,9 +778,8 @@ class ReservationServiceTest {
                 IfMatch.parse(IfMatch.eTagOf(performance.getVersion()))));
 
     // then
-    PerformanceStock stock = stockRepository.findById(performance.getId()).orElseThrow();
-    assertThat(stock.getTotalQuantity()).isEqualTo(2);
-    assertThat(stock.getReservedQuantity()).isZero();
+    assertThat(totalQuantityOf(performance)).isEqualTo(2);
+    assertThat(reservedQuantityOf(performance)).isZero();
     assertThat(storedStatusOf(overdue)).isEqualTo(ReservationStatus.EXPIRED);
   }
 
@@ -770,10 +791,11 @@ class ReservationServiceTest {
     Performance performance = save(now.minusDays(1), now.plusDays(1), 100, 1);
     Reservation reservation =
         reservationRepository.save(Reservation.create(memberId, performance, 1, now));
+    tickets.assign(reservation.getId(), tickets.take(performance.getId(), 1));
     LocalDateTime lockedAt = reservation.getPaymentDeadlineAt().plusNanos(nanosFromDeadline);
     Clock fixed = Clock.fixed(lockedAt.atZone(clock.getZone()).toInstant(), clock.getZone());
-    PerformanceStockLocker locker =
-        new PerformanceStockLocker(stockRepository, overdueReservationExpirer, fixed);
+    PerformanceLocker locker =
+        new PerformanceLocker(performanceRepository, overdueReservationExpirer, fixed);
 
     // when
     new TransactionTemplate(transactionManager)
@@ -790,7 +812,7 @@ class ReservationServiceTest {
     Performance performance = save(now.minusDays(1), now.plusDays(1), 100, 0);
     List<Reservation> overdue =
         Stream.generate(() -> saveOverdue(performance, 1)).limit(5).toList();
-    PerformanceStockLocker locker = lockerWithBatchSize(2);
+    PerformanceLocker locker = lockerWithBatchSize(2);
 
     // when
     new TransactionTemplate(transactionManager)
@@ -809,7 +831,7 @@ class ReservationServiceTest {
     saveOverdue(performance, 1);
     saveOverdue(performance, 1);
     saveOverdue(performance, 1);
-    PerformanceStockLocker locker = lockerWithBatchSize(2);
+    PerformanceLocker locker = lockerWithBatchSize(2);
 
     // when
     Boolean hasMore =
@@ -909,7 +931,8 @@ class ReservationServiceTest {
         new ReservationService(
             reservationRepository,
             performanceRepository,
-            stockLocker,
+            performanceLocker,
+            tickets,
             reservationCanceler,
             paymentCanceler,
             fixed);
@@ -931,6 +954,8 @@ class ReservationServiceTest {
         reservationRepository.save(Reservation.create(memberId, expiredPerformance, 1, now));
     Reservation pendingReservation =
         reservationRepository.save(Reservation.create(memberId, pendingPerformance, 1, now));
+    tickets.assign(expiredReservation.getId(), tickets.take(expiredPerformance.getId(), 1));
+    tickets.assign(pendingReservation.getId(), tickets.take(pendingPerformance.getId(), 1));
     LocalDateTime deadline = expiredReservation.getPaymentDeadlineAt();
     Instant queriedAt = deadline.minus(1, ChronoUnit.MICROS).atZone(clock.getZone()).toInstant();
     Clock expiresOnTimeRead =
@@ -955,7 +980,8 @@ class ReservationServiceTest {
         new ReservationService(
             reservationRepository,
             performanceRepository,
-            stockLocker,
+            performanceLocker,
+            tickets,
             reservationCanceler,
             paymentCanceler,
             expiresOnTimeRead);
@@ -1030,26 +1056,36 @@ class ReservationServiceTest {
   }
 
   private Reservation saveOverdue(Performance performance, int quantity) {
-    PerformanceStock stock = stockRepository.findById(performance.getId()).orElseThrow();
-    stock.reserve(quantity);
-    stockRepository.save(stock);
-    return reservationRepository.save(
-        Reservation.create(memberId, performance, quantity, now.minusMinutes(11)));
+    Reservation saved =
+        reservationRepository.save(
+            Reservation.create(memberId, performance, quantity, now.minusMinutes(11)));
+    tickets.assign(saved.getId(), tickets.take(performance.getId(), quantity));
+    return saved;
   }
 
   private void expireAt(Performance performance, LocalDateTime expiredAt) {
     Clock fixed = Clock.fixed(expiredAt.atZone(clock.getZone()).toInstant(), clock.getZone());
-    PerformanceStockLocker locker =
-        new PerformanceStockLocker(stockRepository, overdueReservationExpirer, fixed);
+    PerformanceLocker locker =
+        new PerformanceLocker(performanceRepository, overdueReservationExpirer, fixed);
     TransactionTemplate newTransaction = new TransactionTemplate(transactionManager);
     newTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     newTransaction.executeWithoutResult(s -> locker.lockAndExpireOverdue(performance.getId()));
   }
 
-  private PerformanceStockLocker lockerWithBatchSize(int batchSize) {
+  private PerformanceLocker lockerWithBatchSize(int batchSize) {
     ReservationExpirer expirer =
-        new ReservationExpirer(reservationRepository, new ReservationExpiryProperties(batchSize));
-    return new PerformanceStockLocker(stockRepository, expirer, clock);
+        new ReservationExpirer(
+            reservationRepository, tickets, new ReservationExpiryProperties(batchSize));
+    return new PerformanceLocker(performanceRepository, expirer, clock);
+  }
+
+  private int totalQuantityOf(Performance performance) {
+    return performanceRepository.findById(performance.getId()).orElseThrow().getTotalQuantity();
+  }
+
+  private int reservedQuantityOf(Performance performance) {
+    return totalQuantityOf(performance)
+        - performanceService.getRemainingQuantity(performance.getId());
   }
 
   private ReservationStatus storedStatusOf(Reservation reservation) {
@@ -1067,10 +1103,9 @@ class ReservationServiceTest {
             Performance.create(
                 new PerformanceInfo(
                     "공연", "공연장", saleEndAt.plusDays(1), 50_000, saleStartAt, saleEndAt),
+                totalQuantity,
                 saleStartAt.minusDays(1)));
-    PerformanceStock stock = PerformanceStock.create(performance.getId(), totalQuantity);
-    ReflectionTestUtils.setField(stock, "reservedQuantity", reservedQuantity);
-    stockRepository.save(stock);
+    ticketRepository.create(performance.getId(), totalQuantity - reservedQuantity);
     return performance;
   }
 
@@ -1102,7 +1137,7 @@ class ReservationServiceTest {
   }
 
   private int remainingOf(Performance performance) {
-    return stockRepository.findById(performance.getId()).orElseThrow().getRemainingQuantity();
+    return tickets.countFreeTickets(performance.getId());
   }
 
   private static Consumer<Throwable> hasErrorCode(ErrorCode errorCode) {

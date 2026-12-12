@@ -414,6 +414,7 @@ class ReservationTest {
         Performance.create(
             new PerformanceInfo(
                 "공연", "공연장", performanceAt, price, saleStartAt, performanceAt.minusMinutes(1)),
+            100,
             saleStartAt.minusDays(1));
     ReflectionTestUtils.setField(performance, "id", 1L);
     return performance;

@@ -4,9 +4,9 @@ import com.ticketing.reservation.global.error.BusinessException;
 import com.ticketing.reservation.global.error.ErrorCode;
 import com.ticketing.reservation.global.error.RejectedRequestException;
 import com.ticketing.reservation.performance.domain.Performance;
-import com.ticketing.reservation.performance.domain.PerformanceStock;
 import com.ticketing.reservation.performance.repository.PerformanceRepository;
-import com.ticketing.reservation.performance.service.PerformanceStockLocker;
+import com.ticketing.reservation.performance.service.PerformanceLocker;
+import com.ticketing.reservation.performance.service.PerformanceTickets;
 import com.ticketing.reservation.reservation.domain.Reservation;
 import com.ticketing.reservation.reservation.domain.ReservationDetail;
 import com.ticketing.reservation.reservation.domain.ReservationStatus;
@@ -31,7 +31,8 @@ public class ReservationService {
 
   private final ReservationRepository reservationRepository;
   private final PerformanceRepository performanceRepository;
-  private final PerformanceStockLocker stockLocker;
+  private final PerformanceLocker performanceLocker;
+  private final PerformanceTickets tickets;
   private final ReservationCanceler reservationCanceler;
   private final PaymentCanceler paymentCanceler;
   private final Clock clock;
@@ -39,13 +40,15 @@ public class ReservationService {
   public ReservationService(
       ReservationRepository reservationRepository,
       PerformanceRepository performanceRepository,
-      PerformanceStockLocker stockLocker,
+      PerformanceLocker performanceLocker,
+      PerformanceTickets tickets,
       ReservationCanceler reservationCanceler,
       PaymentCanceler paymentCanceler,
       Clock clock) {
     this.reservationRepository = reservationRepository;
     this.performanceRepository = performanceRepository;
-    this.stockLocker = stockLocker;
+    this.performanceLocker = performanceLocker;
+    this.tickets = tickets;
     this.reservationCanceler = reservationCanceler;
     this.paymentCanceler = paymentCanceler;
     this.clock = clock;
@@ -53,15 +56,13 @@ public class ReservationService {
 
   @Transactional(noRollbackFor = RejectedRequestException.class)
   public Reservation reserve(Long memberId, Long performanceId, int quantity) {
-    PerformanceStock stock = stockLocker.lockAndExpireOverdue(performanceId);
-    Performance performance =
-        performanceRepository
-            .findById(performanceId)
-            .orElseThrow(() -> new BusinessException(ErrorCode.PERFORMANCE_NOT_FOUND));
+    Performance performance = performanceLocker.lockSharedAndExpireOverdue(performanceId);
     Reservation reservation =
         Reservation.create(memberId, performance, quantity, LocalDateTime.now(clock));
-    stock.reserve(quantity);
-    return reservationRepository.save(reservation);
+    List<Long> ticketIds = tickets.take(performanceId, quantity);
+    Reservation saved = reservationRepository.save(reservation);
+    tickets.assign(saved.getId(), ticketIds);
+    return saved;
   }
 
   public Reservation cancel(Long memberId, Long reservationId) {
@@ -74,7 +75,7 @@ public class ReservationService {
 
   @Transactional
   public boolean expireOverdueBatch(Long performanceId) {
-    return stockLocker.tryLockAndExpireOverdueBatch(performanceId);
+    return performanceLocker.tryLockAndExpireOverdueBatch(performanceId);
   }
 
   @Transactional(readOnly = true)

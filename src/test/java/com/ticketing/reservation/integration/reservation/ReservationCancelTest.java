@@ -25,9 +25,9 @@ import com.ticketing.reservation.payment.service.PaymentProcessor;
 import com.ticketing.reservation.payment.service.PaymentService;
 import com.ticketing.reservation.performance.domain.Performance;
 import com.ticketing.reservation.performance.domain.PerformanceInfo;
-import com.ticketing.reservation.performance.domain.PerformanceStock;
 import com.ticketing.reservation.performance.repository.PerformanceRepository;
-import com.ticketing.reservation.performance.repository.PerformanceStockRepository;
+import com.ticketing.reservation.performance.repository.TicketRepository;
+import com.ticketing.reservation.performance.service.PerformanceTickets;
 import com.ticketing.reservation.reservation.domain.Reservation;
 import com.ticketing.reservation.reservation.domain.ReservationStatus;
 import com.ticketing.reservation.reservation.repository.ReservationRepository;
@@ -61,7 +61,8 @@ class ReservationCancelTest {
   @Autowired private PaymentRepository paymentRepository;
   @Autowired private ReservationRepository reservationRepository;
   @Autowired private PerformanceRepository performanceRepository;
-  @Autowired private PerformanceStockRepository stockRepository;
+  @Autowired private TicketRepository ticketRepository;
+  @Autowired private PerformanceTickets tickets;
   @Autowired private MemberRepository memberRepository;
   @Autowired private PlatformTransactionManager transactionManager;
   @Autowired private JdbcTemplate jdbcTemplate;
@@ -83,8 +84,8 @@ class ReservationCancelTest {
   @AfterEach
   void tearDown() {
     paymentRepository.deleteAllInBatch();
+    ticketRepository.deleteAllInBatch();
     reservationRepository.deleteAllInBatch();
-    stockRepository.deleteAllInBatch();
     performanceRepository.deleteAllInBatch();
     memberRepository.deleteAllInBatch();
   }
@@ -260,6 +261,25 @@ class ReservationCancelTest {
   }
 
   @Test
+  @DisplayName("예약 취소는 다른 요청이 잠근 만료 대상 예약을 기다리지 않고 건너뛴다")
+  void cancelSkipsOverdueReservationLockedByOthers() throws Exception {
+    // given
+    Reservation reservation = reserve(2);
+    Reservation overdue = saveOverdue(1);
+
+    // when
+    runWhileOtherTransactionHoldsLock(
+        transactionManager,
+        () -> reservationRepository.findByIdForUpdate(overdue.getId()),
+        () -> reservationService.cancel(memberId, reservation.getId()));
+
+    // then
+    assertThat(storedStatusOf(reservation)).isEqualTo(ReservationStatus.CANCELED);
+    assertThat(storedStatusOf(overdue)).isEqualTo(ReservationStatus.PENDING_PAYMENT);
+    assertThat(remaining()).isEqualTo(99);
+  }
+
+  @Test
   @DisplayName("예약 취소 중에 들어온 결제는 거절한다")
   void rejectsPaymentWaitingForCancel() throws Exception {
     // given
@@ -308,11 +328,11 @@ class ReservationCancelTest {
   }
 
   private Reservation saveOverdue(int quantity) {
-    PerformanceStock stock = stockRepository.findById(performance.getId()).orElseThrow();
-    stock.reserve(quantity);
-    stockRepository.save(stock);
-    return reservationRepository.save(
-        Reservation.create(memberId, performance, quantity, now().minusMinutes(11)));
+    Reservation saved =
+        reservationRepository.save(
+            Reservation.create(memberId, performance, quantity, now().minusMinutes(11)));
+    tickets.assign(saved.getId(), tickets.take(performance.getId(), quantity));
+    return saved;
   }
 
   private Payment storedPaymentOf(Reservation reservation) {
@@ -327,7 +347,7 @@ class ReservationCancelTest {
   }
 
   private int remaining() {
-    return stockRepository.findById(performance.getId()).orElseThrow().getRemainingQuantity();
+    return tickets.countFreeTickets(performance.getId());
   }
 
   private LocalDateTime now() {
@@ -345,8 +365,9 @@ class ReservationCancelTest {
                     50_000,
                     performanceAt.minusDays(3),
                     performanceAt.minusDays(1)),
+                100,
                 performanceAt.minusDays(4)));
-    stockRepository.save(PerformanceStock.create(saved.getId(), 100));
+    ticketRepository.create(saved.getId(), 100);
     return saved;
   }
 
