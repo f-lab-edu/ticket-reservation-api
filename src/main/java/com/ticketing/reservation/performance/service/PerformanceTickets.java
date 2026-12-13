@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.function.ToIntFunction;
 import java.util.stream.Collectors;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
@@ -16,6 +17,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class PerformanceTickets {
 
   private static final int CANDIDATE_BATCH_SIZE = 100;
+  private static final int WRITE_BATCH_SIZE = 1000;
 
   private final TicketRepository ticketRepository;
 
@@ -34,7 +36,7 @@ public class PerformanceTickets {
       insert(performanceId, to - from);
     } else if (to < from) {
       List<Long> ids = lockFree(performanceId, from - to);
-      expect(ticketRepository.delete(ids), from - to, "delete", performanceId);
+      expect(inBatches(ids, ticketRepository::delete), from - to, "delete", performanceId);
     }
   }
 
@@ -51,7 +53,7 @@ public class PerformanceTickets {
   @Transactional
   public void assign(Long reservationId, List<Long> ticketIds) {
     expect(
-        ticketRepository.assign(reservationId, ticketIds),
+        inBatches(ticketIds, ids -> ticketRepository.assign(reservationId, ids)),
         ticketIds.size(),
         "assign",
         reservationId);
@@ -73,7 +75,19 @@ public class PerformanceTickets {
   @Transactional
   public void release(Long performanceId, Collection<Long> reservationIds, int quantity) {
     List<Long> ticketIds = ticketRepository.findIdsByReservationIds(performanceId, reservationIds);
-    expect(ticketRepository.release(ticketIds, reservationIds), quantity, "release", performanceId);
+    expect(
+        inBatches(ticketIds, ids -> ticketRepository.release(ids, reservationIds)),
+        quantity,
+        "release",
+        performanceId);
+  }
+
+  private static int inBatches(List<Long> ids, ToIntFunction<List<Long>> write) {
+    int count = 0;
+    for (int from = 0; from < ids.size(); from += WRITE_BATCH_SIZE) {
+      count += write.applyAsInt(ids.subList(from, Math.min(from + WRITE_BATCH_SIZE, ids.size())));
+    }
+    return count;
   }
 
   // 범위 FOR UPDATE는 넥스트 키 락으로 이웃 공연과 맞닿은 갭까지 잠그므로, 잠그지 않고 후보를 읽은 뒤 기본 키로(레코드 락만) 잠근다.

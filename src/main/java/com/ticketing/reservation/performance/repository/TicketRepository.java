@@ -75,7 +75,13 @@ public interface TicketRepository extends JpaRepository<Ticket, Long> {
 
   @Transactional
   @Modifying
-  @Query("update Ticket t set t.reservationId = :reservationId where t.id in :ids")
+  @Query(
+      value =
+          """
+          update /*+ INDEX(ticket PRIMARY) */ ticket set reservation_id = :reservationId
+          where id in (:ids)
+          """,
+      nativeQuery = true)
   int assign(@Param("reservationId") Long reservationId, @Param("ids") Collection<Long> ids);
 
   @Transactional
@@ -94,12 +100,19 @@ public interface TicketRepository extends JpaRepository<Ticket, Long> {
   @Transactional
   @Modifying
   @Query(
-      "update Ticket t set t.reservationId = null where t.id in :ids and t.reservationId in :reservationIds")
+      value =
+          """
+          update /*+ INDEX(ticket PRIMARY) */ ticket set reservation_id = null
+          where id in (:ids) and reservation_id in (:reservationIds)
+          """,
+      nativeQuery = true)
   int release(
       @Param("ids") Collection<Long> ids, @Param("reservationIds") Collection<Long> reservationIds);
 
   @Transactional
   @Modifying
-  @Query("delete from Ticket t where t.id in :ids")
+  @Query(
+      value = "delete /*+ INDEX(ticket PRIMARY) */ from ticket where id in (:ids)",
+      nativeQuery = true)
   int delete(@Param("ids") Collection<Long> ids);
 }

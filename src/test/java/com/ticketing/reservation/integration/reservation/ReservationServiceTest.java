@@ -299,6 +299,66 @@ class ReservationServiceTest {
   }
 
   @Test
+  @DisplayName("다른 공연의 티켓을 대량 삭제하는 중에도 남은 티켓을 모두 예약할 수 있다")
+  void reservesAllTicketsWhileOtherPerformanceTicketsAreDeleted() throws Exception {
+    // given
+    Performance decreased = save(now.minusDays(1), now.plusDays(1), 100_000, 0);
+    Performance reserved = save(now.minusDays(1), now.plusDays(1), 1000, 0);
+
+    // when
+    runWhileOtherTransactionHoldsLock(
+        transactionManager,
+        () ->
+            performanceService.update(
+                decreased.getId(),
+                infoOf(decreased, "공연", decreased.getSalePeriod().saleStartAt()),
+                1,
+                IfMatch.parse(IfMatch.eTagOf(decreased.getVersion()))),
+        () -> reservationService.reserve(memberId, reserved.getId(), 1000));
+
+    // then
+    assertThat(remainingOf(reserved)).isZero();
+    assertThat(remainingOf(decreased)).isEqualTo(1);
+  }
+
+  @Test
+  @DisplayName("다른 공연의 티켓을 대량 배정하는 중에도 남은 티켓을 모두 예약할 수 있다")
+  void reservesAllTicketsWhileOtherPerformanceTicketsAreAssigned() throws Exception {
+    // given
+    Performance first = save(now.minusDays(1), now.plusDays(1), 100_000, 0);
+    Performance second = save(now.minusDays(1), now.plusDays(1), 1000, 0);
+
+    // when
+    runWhileOtherTransactionHoldsLock(
+        transactionManager,
+        () -> reservationService.reserve(memberId, first.getId(), 100_000),
+        () -> reservationService.reserve(memberId, second.getId(), 1000));
+
+    // then
+    assertThat(remainingOf(first)).isZero();
+    assertThat(remainingOf(second)).isZero();
+  }
+
+  @Test
+  @DisplayName("다른 공연의 티켓을 대량 반환하는 중에도 남은 티켓을 모두 예약할 수 있다")
+  void reservesAllTicketsWhileOtherPerformanceTicketsAreReleased() throws Exception {
+    // given
+    Performance canceled = save(now.minusDays(1), now.plusDays(1), 100_000, 0);
+    Performance reserved = save(now.minusDays(1), now.plusDays(1), 1000, 0);
+    Reservation reservation = reservationService.reserve(memberId, canceled.getId(), 100_000);
+
+    // when
+    runWhileOtherTransactionHoldsLock(
+        transactionManager,
+        () -> reservationCanceler.cancel(memberId, reservation.getId()),
+        () -> reservationService.reserve(memberId, reserved.getId(), 1000));
+
+    // then
+    assertThat(remainingOf(canceled)).isEqualTo(100_000);
+    assertThat(remainingOf(reserved)).isZero();
+  }
+
+  @Test
   @DisplayName("다른 공연의 수정이 처리 중이어도 공연을 수정할 수 있다")
   void updatesDifferentPerformancesConcurrently() throws Exception {
     // given
