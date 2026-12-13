@@ -89,6 +89,17 @@ public final class ConcurrencyTestSupport {
       Runnable lock,
       Callable<T> action)
       throws Exception {
+    return runBlockedByOtherTransactionLock(
+        transactionManager, jdbcTemplate, lock, action, () -> {});
+  }
+
+  public static <T> T runBlockedByOtherTransactionLock(
+      PlatformTransactionManager transactionManager,
+      JdbcTemplate jdbcTemplate,
+      Runnable lock,
+      Callable<T> action,
+      Runnable lockAfterBlocked)
+      throws Exception {
     TransactionTemplate transaction = new TransactionTemplate(transactionManager);
     CountDownLatch locked = new CountDownLatch(1);
     CountDownLatch release = new CountDownLatch(1);
@@ -107,6 +118,7 @@ public final class ConcurrencyTestSupport {
                                     "select ps_current_thread_id()", Long.class)));
                         locked.countDown();
                         awaitRelease(release);
+                        lockAfterBlocked.run();
                       }));
 
       Future<T> waiter;

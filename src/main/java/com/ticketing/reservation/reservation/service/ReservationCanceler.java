@@ -50,11 +50,13 @@ public class ReservationCanceler {
         reservationRepository
             .findPerformanceIdByIdAndMemberId(reservationId, memberId)
             .orElseThrow(() -> new BusinessException(ErrorCode.RESERVATION_NOT_FOUND));
-    Performance performance = performanceLocker.lockSharedAndExpireOverdue(performanceId);
-    Reservation reservation = lockReservation(reservationId);
+    Locked locked =
+        performanceLocker.lockSharedAndExpireOverdue(
+            performanceId, performance -> new Locked(performance, lockReservation(reservationId)));
+    Reservation reservation = locked.reservation();
     ReservationStatus previous = reservation.getStatus();
     LocalDateTime now = now();
-    reservation.cancel(now, performance.getPerformanceAt());
+    reservation.cancel(now, locked.performance().getPerformanceAt());
     tickets.release(performanceId, List.of(reservationId), reservation.getQuantity());
     Optional<Long> paymentIdToCancel =
         previous == ReservationStatus.CONFIRMED
@@ -75,6 +77,8 @@ public class ReservationCanceler {
   private LocalDateTime now() {
     return LocalDateTime.now(clock).truncatedTo(ChronoUnit.MICROS);
   }
+
+  private record Locked(Performance performance, Reservation reservation) {}
 
   public record CancellationResult(Reservation reservation, Optional<Long> paymentIdToCancel) {}
 }

@@ -8,6 +8,7 @@ import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.Optional;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -42,10 +43,22 @@ public class PerformanceLocker {
 
   @Transactional(propagation = Propagation.MANDATORY)
   public Performance lockSharedAndExpireOverdue(Long performanceId) {
+    return lockSharedThenExpireOverdue(performanceId, performance -> performance);
+  }
+
+  @Transactional(propagation = Propagation.MANDATORY)
+  public <T> T lockSharedAndExpireOverdue(
+      Long performanceId, Function<Performance, T> lockBeforeExpiry) {
+    return lockSharedThenExpireOverdue(performanceId, lockBeforeExpiry);
+  }
+
+  private <T> T lockSharedThenExpireOverdue(
+      Long performanceId, Function<Performance, T> lockBeforeExpiry) {
     Performance performance =
         lock(performanceId, () -> performanceRepository.findByIdForShare(performanceId));
+    T locked = lockBeforeExpiry.apply(performance);
     overdueReservationExpirer.expireOverdueSkipLocked(performanceId, now());
-    return performance;
+    return locked;
   }
 
   private Performance expireOverdue(Performance performance) {

@@ -280,6 +280,29 @@ class ReservationCancelTest {
   }
 
   @Test
+  @DisplayName("결제 기한이 지난 두 예약을 동시에 취소해도 교착 상태가 생기지 않는다")
+  void cancelsOverdueReservationsWithoutDeadlock() throws Exception {
+    // given
+    Reservation first = saveOverdue(1);
+    Reservation second = saveOverdue(1);
+
+    // when
+    Throwable thrown =
+        runBlockedByOtherTransactionLock(
+            transactionManager,
+            jdbcTemplate,
+            () -> reservationRepository.findByIdForUpdate(first.getId()),
+            () -> catchThrowable(() -> reservationService.cancel(memberId, first.getId())),
+            () -> reservationRepository.findByIdForUpdate(second.getId()));
+
+    // then
+    assertThat(thrown).satisfies(hasErrorCode(ErrorCode.RESERVATION_NOT_CANCELABLE));
+    assertThat(storedStatusOf(first)).isEqualTo(ReservationStatus.EXPIRED);
+    assertThat(storedStatusOf(second)).isEqualTo(ReservationStatus.EXPIRED);
+    assertThat(remaining()).isEqualTo(100);
+  }
+
+  @Test
   @DisplayName("예약 취소 중에 들어온 결제는 거절한다")
   void rejectsPaymentWaitingForCancel() throws Exception {
     // given
