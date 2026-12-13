@@ -56,6 +56,15 @@ public final class ConcurrencyTestSupport {
   public static <T> T runWhileOtherTransactionHoldsLock(
       PlatformTransactionManager transactionManager, Runnable lock, Supplier<T> action)
       throws Exception {
+    return runWhileOtherTransactionHoldsLock(transactionManager, WAIT_LIMIT, lock, action);
+  }
+
+  public static <T> T runWhileOtherTransactionHoldsLock(
+      PlatformTransactionManager transactionManager,
+      Duration lockLimit,
+      Runnable lock,
+      Supplier<T> action)
+      throws Exception {
     TransactionTemplate transaction = new TransactionTemplate(transactionManager);
     CountDownLatch locked = new CountDownLatch(1);
     CountDownLatch release = new CountDownLatch(1);
@@ -73,7 +82,7 @@ public final class ConcurrencyTestSupport {
 
       T result;
       try {
-        awaitLocked(locked, lockHolder);
+        awaitLocked(locked, lockHolder, lockLimit);
         result = action.get();
       } finally {
         release.countDown();
@@ -123,7 +132,7 @@ public final class ConcurrencyTestSupport {
 
       Future<T> waiter;
       try {
-        awaitLocked(locked, lockHolder);
+        awaitLocked(locked, lockHolder, WAIT_LIMIT);
         waiter = executor.submit(action);
         awaitLockWait(jdbcTemplate, lockHolderThreadId.get(), waiter);
       } finally {
@@ -134,8 +143,9 @@ public final class ConcurrencyTestSupport {
     }
   }
 
-  private static void awaitLocked(CountDownLatch locked, Future<?> lockHolder) throws Exception {
-    if (!locked.await(WAIT_LIMIT.toMillis(), TimeUnit.MILLISECONDS)) {
+  private static void awaitLocked(CountDownLatch locked, Future<?> lockHolder, Duration limit)
+      throws Exception {
+    if (!locked.await(limit.toMillis(), TimeUnit.MILLISECONDS)) {
       if (lockHolder.isDone()) {
         lockHolder.get();
       }

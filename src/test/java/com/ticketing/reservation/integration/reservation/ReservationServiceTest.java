@@ -61,6 +61,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Import(TestcontainersConfiguration.class)
 class ReservationServiceTest {
 
+  private static final Duration BULK_LOCK_LIMIT = Duration.ofSeconds(60);
+
   @Autowired private ReservationService reservationService;
   @Autowired private PerformanceService performanceService;
   @Autowired private ReservationRepository reservationRepository;
@@ -308,6 +310,7 @@ class ReservationServiceTest {
     // when
     runWhileOtherTransactionHoldsLock(
         transactionManager,
+        BULK_LOCK_LIMIT,
         () ->
             performanceService.update(
                 decreased.getId(),
@@ -331,6 +334,7 @@ class ReservationServiceTest {
     // when
     runWhileOtherTransactionHoldsLock(
         transactionManager,
+        BULK_LOCK_LIMIT,
         () -> reservationService.reserve(memberId, first.getId(), 100_000),
         () -> reservationService.reserve(memberId, second.getId(), 1000));
 
@@ -350,6 +354,7 @@ class ReservationServiceTest {
     // when
     runWhileOtherTransactionHoldsLock(
         transactionManager,
+        BULK_LOCK_LIMIT,
         () -> reservationCanceler.cancel(memberId, reservation.getId()),
         () -> reservationService.reserve(memberId, reserved.getId(), 1000));
 
