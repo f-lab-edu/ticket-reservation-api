@@ -27,9 +27,8 @@ import com.ticketing.reservation.global.web.IfMatch;
 import com.ticketing.reservation.member.domain.Member;
 import com.ticketing.reservation.member.domain.MemberRole;
 import com.ticketing.reservation.performance.domain.Performance;
-import com.ticketing.reservation.performance.domain.PerformanceDetail;
 import com.ticketing.reservation.performance.domain.PerformanceInfo;
-import com.ticketing.reservation.performance.domain.PerformanceStock;
+import com.ticketing.reservation.performance.domain.PerformanceSummary;
 import com.ticketing.reservation.performance.service.PerformanceService;
 import java.time.Clock;
 import java.time.LocalDateTime;
@@ -97,7 +96,7 @@ class PerformanceControllerTest {
     void returnsCreatedWithPerformanceWhenSucceeds() throws Exception {
       // given
       given(performanceService.register(any(PerformanceInfo.class), anyInt()))
-          .willReturn(detail(1L));
+          .willReturn(performance(1L));
 
       // when
       ResultActions result = register(VALID_FIELDS);
@@ -134,6 +133,25 @@ class PerformanceControllerTest {
     }
 
     @Test
+    @DisplayName("총 판매 수량이 최대 허용 수량이면 등록한다")
+    void registersWhenTotalQuantityIsMax() throws Exception {
+      // given
+      Map<String, Object> body = new HashMap<>(VALID_FIELDS);
+      body.put("totalQuantity", Performance.MAX_TOTAL_QUANTITY);
+      given(performanceService.register(any(PerformanceInfo.class), anyInt()))
+          .willReturn(performance(1L));
+
+      // when
+      ResultActions result = register(body);
+
+      // then
+      result.andExpect(status().isCreated());
+      then(performanceService)
+          .should()
+          .register(any(PerformanceInfo.class), eq(Performance.MAX_TOTAL_QUANTITY));
+    }
+
+    @Test
     @DisplayName("일시 규칙을 위반하면 400과 오류 코드를 반환한다")
     void returnsBadRequestWhenScheduleIsInvalid() throws Exception {
       // given
@@ -163,6 +181,7 @@ class PerformanceControllerTest {
           arguments("price", 50000.5),
           arguments("totalQuantity", null),
           arguments("totalQuantity", 0),
+          arguments("totalQuantity", Performance.MAX_TOTAL_QUANTITY + 1),
           arguments("saleStartAt", null),
           arguments("saleStartAt", "2026-12-01T10:00:00.5"),
           arguments("saleEndAt", null),
@@ -186,7 +205,7 @@ class PerformanceControllerTest {
     @DisplayName("공연이 있으면 200과 공연 정보를 반환한다")
     void returnsPerformanceWhenExists() throws Exception {
       // given
-      given(performanceService.getPerformance(1L)).willReturn(detail(1L));
+      given(performanceService.getPerformance(1L)).willReturn(performance(1L));
 
       // when
       ResultActions result = mockMvc.perform(get("/api/v1/performances/1"));
@@ -224,7 +243,7 @@ class PerformanceControllerTest {
     @DisplayName("공연이 있으면 200과 잔여 수량을 반환하고 ETag는 보내지 않는다")
     void returnsRemainingQuantityWithoutETag() throws Exception {
       // given
-      given(performanceService.getStock(1L)).willReturn(detail(1L).stock());
+      given(performanceService.getRemainingQuantity(1L)).willReturn(70);
 
       // when
       ResultActions result = mockMvc.perform(get("/api/v1/performances/1/stock"));
@@ -241,7 +260,7 @@ class PerformanceControllerTest {
     @DisplayName("공연이 없으면 404와 오류 코드를 반환한다")
     void returnsNotFoundWhenPerformanceDoesNotExist() throws Exception {
       // given
-      given(performanceService.getStock(1L))
+      given(performanceService.getRemainingQuantity(1L))
           .willThrow(new BusinessException(ErrorCode.PERFORMANCE_NOT_FOUND));
 
       // when
@@ -265,8 +284,8 @@ class PerformanceControllerTest {
     @DisplayName("수정에 성공하면 200과 공연 정보를 반환하고 ETag는 보내지 않는다")
     void returnsOkWithPerformanceWhenSucceeds() throws Exception {
       // given
-      PerformanceDetail updated = detail(1L);
-      ReflectionTestUtils.setField(updated.performance(), "version", 4L);
+      Performance updated = performance(1L);
+      ReflectionTestUtils.setField(updated, "version", 4L);
       given(
               performanceService.update(
                   eq(1L),
@@ -392,14 +411,8 @@ class PerformanceControllerTest {
     return "\"" + version + "\"";
   }
 
-  private static PerformanceDetail detail(Long id) {
-    PerformanceStock stock = PerformanceStock.create(id, 100);
-    ReflectionTestUtils.setField(stock, "reservedQuantity", 30);
-    return new PerformanceDetail(performance(id), stock);
-  }
-
-  private static List<PerformanceDetail> list(Long... ids) {
-    return Stream.of(ids).map(PerformanceControllerTest::detail).toList();
+  private static List<PerformanceSummary> list(Long... ids) {
+    return Stream.of(ids).map(id -> new PerformanceSummary(performance(id), 70)).toList();
   }
 
   private static Performance performance(Long id) {
@@ -412,6 +425,7 @@ class PerformanceControllerTest {
                 50_000,
                 LocalDateTime.parse("2026-12-01T10:00:00"),
                 LocalDateTime.parse("2026-12-19T18:00:00")),
+            100,
             LocalDateTime.parse("2026-11-12T12:00:00"));
     ReflectionTestUtils.setField(performance, "id", id);
     return performance;

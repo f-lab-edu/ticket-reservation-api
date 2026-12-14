@@ -7,9 +7,8 @@ import static org.junit.jupiter.params.provider.Arguments.arguments;
 import com.ticketing.reservation.integration.TestcontainersConfiguration;
 import com.ticketing.reservation.performance.domain.Performance;
 import com.ticketing.reservation.performance.domain.PerformanceInfo;
-import com.ticketing.reservation.performance.domain.PerformanceStock;
 import com.ticketing.reservation.performance.repository.PerformanceRepository;
-import com.ticketing.reservation.performance.repository.PerformanceStockRepository;
+import com.ticketing.reservation.performance.repository.TicketRepository;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.function.Function;
@@ -23,7 +22,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase;
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
 import org.springframework.context.annotation.Import;
-import org.springframework.test.util.ReflectionTestUtils;
 
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
@@ -34,7 +32,7 @@ class PerformanceRepositoryTest {
   private static final LocalDateTime PERFORMANCE_AT = NOW.plusDays(30);
 
   @Autowired private PerformanceRepository performanceRepository;
-  @Autowired private PerformanceStockRepository stockRepository;
+  @Autowired private TicketRepository ticketRepository;
 
   @Test
   @DisplayName("예약 가능한 공연은 판매 기간 안이고 잔여 수량이 있는 공연만 조회한다")
@@ -111,9 +109,8 @@ class PerformanceRepositoryTest {
         performanceRepository.save(
             Performance.create(
                 new PerformanceInfo(title, "공연장", performanceAt, 50_000, saleStartAt, saleEndAt),
+                100,
                 saleStartAt.minusDays(1)));
-    PerformanceStock stock = PerformanceStock.create(performance.getId(), 100);
-    ReflectionTestUtils.setField(stock, "reservedQuantity", reservedQuantity);
-    stockRepository.save(stock);
+    ticketRepository.create(performance.getId(), 100 - reservedQuantity);
   }
 }

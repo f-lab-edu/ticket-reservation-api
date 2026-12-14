@@ -14,6 +14,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
+import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -40,8 +41,14 @@ public class PaymentProcessor {
 
   @Transactional
   public Payment start(Long memberId, Long reservationId) {
-    if (!reservationRepository.existsByIdAndMemberId(reservationId, memberId)) {
-      throw new BusinessException(ErrorCode.RESERVATION_NOT_FOUND);
+    Long performanceId =
+        reservationRepository
+            .findPerformanceIdByIdAndMemberId(reservationId, memberId)
+            .orElseThrow(() -> new BusinessException(ErrorCode.RESERVATION_NOT_FOUND));
+    try {
+      lockPerformanceShared(performanceId);
+    } catch (PessimisticLockingFailureException e) {
+      throw new BusinessException(ErrorCode.STOCK_BUSY);
     }
     Reservation reservation = reservationRepository.findByIdForUpdate(reservationId).orElseThrow();
     LocalDateTime now = now();
@@ -52,6 +59,7 @@ public class PaymentProcessor {
   @Transactional
   public PaymentCompletion complete(Long paymentId, PgResult result) {
     Long reservationId = paymentRepository.findReservationIdById(paymentId).orElseThrow();
+    lockPerformanceShared(reservationRepository.findPerformanceIdById(reservationId).orElseThrow());
     Reservation reservation = reservationRepository.findByIdForUpdate(reservationId).orElseThrow();
     Payment payment = paymentRepository.findByIdForUpdate(paymentId).orElseThrow();
     if (payment.getStatus() != PaymentStatus.IN_PROGRESS
@@ -91,6 +99,11 @@ public class PaymentProcessor {
   @Transactional(readOnly = true)
   public long amountOf(Long paymentId) {
     return paymentRepository.findById(paymentId).orElseThrow().getAmount();
+  }
+
+  // 예약 상태 변경 시 외래 키 검사 과정에서 공연 행에 공유 락이 걸리므로, 공연 정보 수정과의 데드락이 발생하지 않도록 다른 요청처럼 공연 락을 먼저 잡는다.
+  private void lockPerformanceShared(Long performanceId) {
+    performanceRepository.findByIdForShare(performanceId).orElseThrow();
   }
 
   private boolean isWithinAdmissionPeriod(Reservation reservation, LocalDateTime checkedAt) {

@@ -128,6 +128,7 @@ class PaymentControllerTest {
                 50_000,
                 LocalDateTime.parse("2026-12-01T10:00:00"),
                 LocalDateTime.parse("2026-12-19T18:00:00")),
+            100,
             LocalDateTime.parse("2026-11-12T12:00:00"));
     ReflectionTestUtils.setField(performance, "id", 1L);
     return performance;

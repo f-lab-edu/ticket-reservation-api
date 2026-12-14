@@ -112,7 +112,8 @@ class PerformanceTest {
                   performance.validateUpdate(
                       new PerformanceInfo(
                           "공연", "공연장", PERFORMANCE_AT, 50_000, SALE_START_AT, SALE_START_AT),
-                      false,
+                      100,
+                      0,
                       PERFORMANCE_AT));
 
       // then
@@ -212,7 +213,8 @@ class PerformanceTest {
                   60_000,
                   salePeriod.saleStartAt(),
                   salePeriod.saleEndAt()),
-              false,
+              100,
+              0,
               NOW));
 
       // then
@@ -240,7 +242,8 @@ class PerformanceTest {
                   60_000,
                   salePeriod.saleStartAt(),
                   salePeriod.saleEndAt()),
-              true,
+              100,
+              1,
               now));
 
       // then
@@ -272,6 +275,42 @@ class PerformanceTest {
       assertThat(performance.getVersion()).isZero();
     }
 
+    @Test
+    @DisplayName("총 판매 수량을 예약 수량과 같게 줄일 수 있다")
+    void allowsTotalQuantityEqualToReserved() {
+      // when
+      updateTotalQuantity(30, 30);
+
+      // then
+      assertThat(performance.getTotalQuantity()).isEqualTo(30);
+    }
+
+    @Test
+    @DisplayName("총 판매 수량이 예약 수량보다 적으면 예약 수량과 함께 거절한다")
+    void rejectsTotalQuantityBelowReserved() {
+      // when
+      Throwable thrown = catchThrowable(() -> updateTotalQuantity(29, 30));
+
+      // then
+      assertThat(thrown)
+          .isInstanceOfSatisfying(
+              BusinessException.class,
+              e -> {
+                assertThat(e.getErrorCode()).isEqualTo(ErrorCode.TOTAL_QUANTITY_BELOW_RESERVED);
+                assertThat(e.getProperties()).containsEntry("reservedQuantity", 30);
+              });
+      assertThat(performance.getTotalQuantity()).isEqualTo(100);
+    }
+
+    private void updateTotalQuantity(int totalQuantity, int reservedQuantity) {
+      performance.update(
+          performance.validateUpdate(
+              new PerformanceInfo("공연", "공연장", PERFORMANCE_AT, 50_000, SALE_START_AT, SALE_END_AT),
+              totalQuantity,
+              reservedQuantity,
+              NOW));
+    }
+
     private void updateSchedule(
         LocalDateTime performanceAt,
         SalePeriod salePeriod,
@@ -286,14 +325,15 @@ class PerformanceTest {
                   50_000,
                   salePeriod.saleStartAt(),
                   salePeriod.saleEndAt()),
-              hasReservation,
+              100,
+              hasReservation ? 1 : 0,
               now));
     }
   }
 
   private Performance create(LocalDateTime saleStartAt, LocalDateTime saleEndAt) {
     return Performance.create(
-        new PerformanceInfo("공연", "공연장", PERFORMANCE_AT, 50_000, saleStartAt, saleEndAt), NOW);
+        new PerformanceInfo("공연", "공연장", PERFORMANCE_AT, 50_000, saleStartAt, saleEndAt), 100, NOW);
   }
 
   private void assertErrorCode(Throwable thrown, ErrorCode errorCode) {
