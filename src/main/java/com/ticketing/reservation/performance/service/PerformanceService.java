@@ -21,16 +21,19 @@ public class PerformanceService {
   private final PerformanceRepository performanceRepository;
   private final PerformanceLocker performanceLocker;
   private final PerformanceTickets tickets;
+  private final TicketCounter ticketCounter;
   private final Clock clock;
 
   public PerformanceService(
       PerformanceRepository performanceRepository,
       PerformanceLocker performanceLocker,
       PerformanceTickets tickets,
+      TicketCounter ticketCounter,
       Clock clock) {
     this.performanceRepository = performanceRepository;
     this.performanceLocker = performanceLocker;
     this.tickets = tickets;
+    this.ticketCounter = ticketCounter;
     this.clock = clock;
   }
 
@@ -64,23 +67,18 @@ public class PerformanceService {
     return findPerformance(performanceId);
   }
 
-  @Transactional(readOnly = true)
   public int getRemainingQuantity(Long performanceId) {
-    if (!performanceRepository.existsById(performanceId)) {
-      throw new BusinessException(ErrorCode.PERFORMANCE_NOT_FOUND);
-    }
-    return tickets.countFreeTickets(performanceId);
+    return ticketCounter
+        .findRemaining(performanceId)
+        .orElseThrow(() -> new BusinessException(ErrorCode.PERFORMANCE_NOT_FOUND));
   }
 
-  @Transactional(readOnly = true)
   public List<PerformanceSummary> getPerformances(boolean available) {
     List<Performance> performances = findPerformances(available);
     Map<Long, Integer> remaining =
-        tickets.countFreeTickets(performances.stream().map(Performance::getId).toList());
+        ticketCounter.remainingOf(performances.stream().map(Performance::getId).toList());
     return performances.stream()
-        .map(
-            performance ->
-                new PerformanceSummary(performance, remaining.getOrDefault(performance.getId(), 0)))
+        .map(performance -> new PerformanceSummary(performance, remaining.get(performance.getId())))
         .toList();
   }
 
