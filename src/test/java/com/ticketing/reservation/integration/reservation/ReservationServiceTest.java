@@ -30,6 +30,7 @@ import com.ticketing.reservation.reservation.domain.ReservationStatus;
 import com.ticketing.reservation.reservation.repository.ReservationRepository;
 import com.ticketing.reservation.reservation.service.PaymentCanceler;
 import com.ticketing.reservation.reservation.service.ReservationCanceler;
+import com.ticketing.reservation.reservation.service.ReservationCreator;
 import com.ticketing.reservation.reservation.service.ReservationExpirer;
 import com.ticketing.reservation.reservation.service.ReservationExpiryScheduler;
 import com.ticketing.reservation.reservation.service.ReservationService;
@@ -72,6 +73,7 @@ class ReservationServiceTest {
   @Autowired private MemberRepository memberRepository;
   @Autowired private PerformanceLocker performanceLocker;
   @Autowired private ReservationCanceler reservationCanceler;
+  @Autowired private ReservationCreator reservationCreator;
   @Autowired private PaymentCanceler paymentCanceler;
   @Autowired private OverdueReservationExpirer overdueReservationExpirer;
   @Autowired private ReservationExpiryScheduler expiryScheduler;
@@ -246,6 +248,20 @@ class ReservationServiceTest {
     assertThat(results).filteredOn(Boolean::booleanValue).hasSize(10);
     assertThat(remainingOf(performance)).isZero();
     assertThat(reservationRepository.count()).isEqualTo(10);
+  }
+
+  @Test
+  @DisplayName("가장 최근 예약이 결제 제한 시각을 지났어도 동시 예약은 모두 성공한다")
+  void reservesConcurrentlyWhenLatestReservationsAreOverdue() throws Exception {
+    // given
+    Performance performance = save(now.minusDays(1), now.plusDays(1), 100, 0);
+    Stream.generate(() -> saveOverdue(performance, 1)).limit(5).toList();
+
+    // when
+    runConcurrently(20, () -> reservationService.reserve(memberId, performance.getId(), 1));
+
+    // then
+    assertThat(remainingOf(performance)).isEqualTo(80);
   }
 
   @Test
@@ -997,7 +1013,7 @@ class ReservationServiceTest {
             reservationRepository,
             performanceRepository,
             performanceLocker,
-            tickets,
+            reservationCreator,
             reservationCanceler,
             paymentCanceler,
             fixed);
@@ -1046,7 +1062,7 @@ class ReservationServiceTest {
             reservationRepository,
             performanceRepository,
             performanceLocker,
-            tickets,
+            reservationCreator,
             reservationCanceler,
             paymentCanceler,
             expiresOnTimeRead);
