@@ -2,10 +2,13 @@ package com.ticketing.reservation.integration.performance;
 
 import static com.ticketing.reservation.integration.ConcurrencyTestSupport.runBlockedByOtherTransactionLock;
 import static com.ticketing.reservation.integration.ConcurrencyTestSupport.runConcurrently;
+import static com.ticketing.reservation.integration.ConcurrencyTestSupport.runWhileOtherTransactionHoldsLock;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.BDDMockito.willThrow;
+import static org.mockito.Mockito.reset;
 
 import com.ticketing.reservation.global.error.BusinessException;
 import com.ticketing.reservation.global.error.ErrorCode;
@@ -40,9 +43,11 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.dao.QueryTimeoutException;
 import org.springframework.data.redis.RedisConnectionFailureException;
 import org.springframework.data.redis.core.ScanOptions;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -56,7 +61,7 @@ class TicketCounterTest {
 
   @Autowired private ReservationService reservationService;
   @Autowired private PerformanceService performanceService;
-  @Autowired private PerformanceRepository performanceRepository;
+  @MockitoSpyBean private PerformanceRepository performanceRepository;
   @Autowired private TicketRepository ticketRepository;
   @Autowired private PerformanceTickets tickets;
   @Autowired private TicketCounter ticketCounter;
@@ -97,6 +102,20 @@ class TicketCounterTest {
     // then
     assertThat(remaining).isEqualTo(7);
     assertThat(redisTemplate.opsForValue().get(counterKey(performance))).isEqualTo("7");
+  }
+
+  @Test
+  @DisplayName("Redis에 잔여 수량이 있으면 캐시 값을 반환한다")
+  void returnsCachedRemaining() {
+    // given
+    Performance performance = saveOnSale(10);
+    saveCounter(performance, "4", Duration.ofMinutes(5));
+
+    // when
+    int remaining = performanceService.getRemainingQuantity(performance.getId());
+
+    // then
+    assertThat(remaining).isEqualTo(4);
   }
 
   @Test
@@ -142,6 +161,37 @@ class TicketCounterTest {
     // then
     assertThat(redisTemplate.getExpire(counterKey(performance), TimeUnit.MILLISECONDS))
         .isBetween(540_000L, 600_000L);
+  }
+
+  @Test
+  @DisplayName("공연 목록에서 Redis에 잔여 수량이 있는 공연은 캐시 값을 반환한다")
+  void returnsCachedRemainingInList() {
+    // given
+    Performance performance = saveOnSale(10);
+    saveCounter(performance, "4", Duration.ofMinutes(5));
+
+    // when
+    List<PerformanceSummary> performances = performanceService.getPerformances(false);
+
+    // then
+    assertThat(performances)
+        .singleElement()
+        .extracting(PerformanceSummary::remainingQuantity)
+        .isEqualTo(4);
+  }
+
+  @Test
+  @DisplayName("판매 중 공연 목록에서 빈 티켓이 있어도 잔여 수량이 0으로 조회되면 제외한다")
+  void excludesZeroRemainingFromAvailableList() {
+    // given
+    Performance performance = saveOnSale(10);
+    saveCounter(performance, "0", Duration.ofMinutes(5));
+
+    // when
+    List<PerformanceSummary> performances = performanceService.getPerformances(true);
+
+    // then
+    assertThat(performances).isEmpty();
   }
 
   @Test
@@ -260,6 +310,25 @@ class TicketCounterTest {
   }
 
   @Test
+  @DisplayName("재집계 중 공연 락을 얻지 못하면 DB에서 조회한 잔여 수량을 반환하고 캐싱하지 않는다")
+  void countsFromDbWithoutCachingWhenRecountLockTimesOut() throws Exception {
+    // given
+    Performance performance = saveOnSale(10);
+    reservationService.reserve(memberId, performance.getId(), 3);
+
+    // when
+    int remaining =
+        runWhileOtherTransactionHoldsLock(
+            transactionManager,
+            () -> performanceRepository.findByIdForUpdate(performance.getId()),
+            () -> performanceService.getRemainingQuantity(performance.getId()));
+
+    // then
+    assertThat(remaining).isEqualTo(7);
+    assertThat(redisTemplate.hasKey(counterKey(performance))).isFalse();
+  }
+
+  @Test
   @DisplayName("예약·취소·만료와 잔여 수량 조회가 동시에 일어나도 잔여 수량은 빈 티켓 수와 같다")
   void keepsRemainingEqualToFreeTicketsWhileRecounting() throws Exception {
     // given
@@ -328,6 +397,24 @@ class TicketCounterTest {
   }
 
   @Test
+  @DisplayName("잔여 수량 캐시 반영에 실패하면 캐시를 삭제한다")
+  void deletesCounterWhenReflectingFails() {
+    // given
+    Performance performance = saveOnSale(10);
+    performanceService.getRemainingQuantity(performance.getId());
+    assertThat(redisTemplate.hasKey(counterKey(performance))).isTrue();
+    willThrow(new RedisConnectionFailureException("Redis 연결 실패"))
+        .given(redisTemplate)
+        .execute(any(RedisScript.class), anyList(), any());
+
+    // when
+    reservationService.reserve(memberId, performance.getId(), 3);
+
+    // then
+    assertThat(redisTemplate.hasKey(counterKey(performance))).isFalse();
+  }
+
+  @Test
   @DisplayName("잔여 수량 캐시 삭제에 실패하면 재시도한다")
   void deletesCounterLaterWhenDeleteFails() {
     // given
@@ -390,7 +477,7 @@ class TicketCounterTest {
   }
 
   @Test
-  @DisplayName("애플리케이션 시작 시 잔여 수량 캐시 재집계에 실패하면 재시도한다")
+  @DisplayName("애플리케이션 시작 시 Redis 조회에 실패하면 잔여 수량 캐시 재집계를 재시도한다")
   void refreshesCountersLaterWhenStartupRefreshFails() {
     // given
     Performance performance = saveOnSale(10);
@@ -400,6 +487,27 @@ class TicketCounterTest {
         .given(redisTemplate)
         .scan(any(ScanOptions.class));
     ticketCounter.refreshAllOrRetryLater();
+    assertThat(redisTemplate.opsForValue().get(counterKey(performance))).isEqualTo("4");
+
+    // when
+    ticketCounter.retryRefreshAll();
+
+    // then
+    assertThat(redisTemplate.opsForValue().get(counterKey(performance))).isEqualTo("10");
+  }
+
+  @Test
+  @DisplayName("잔여 수량 캐시 재집계 재시도 중 DB 예외가 발생하면 다시 재시도한다")
+  void refreshesCountersLaterWhenRetryFailsOnDb() {
+    // given
+    Performance performance = saveOnSale(10);
+    saveCounter(performance, "4", Duration.ofMinutes(5));
+    willThrow(new QueryTimeoutException("쿼리 타임아웃"))
+        .given(performanceRepository)
+        .findByIdForUpdate(performance.getId());
+    ticketCounter.refreshAllOrRetryLater();
+    ticketCounter.retryRefreshAll();
+    reset(performanceRepository);
     assertThat(redisTemplate.opsForValue().get(counterKey(performance))).isEqualTo("4");
 
     // when

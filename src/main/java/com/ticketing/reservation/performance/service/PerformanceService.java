@@ -79,6 +79,7 @@ public class PerformanceService {
         ticketCounter.remainingOf(performances.stream().map(Performance::getId).toList());
     return performances.stream()
         .map(performance -> new PerformanceSummary(performance, remaining.get(performance.getId())))
+        .filter(summary -> !available || summary.remainingQuantity() > 0)
         .toList();
   }
 

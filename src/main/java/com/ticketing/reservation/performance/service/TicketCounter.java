@@ -18,6 +18,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
+import org.springframework.dao.DataAccessException;
 import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -171,8 +172,8 @@ public class TicketCounter {
     }
     try {
       return recounter.refresh(performanceId);
-    } catch (PessimisticLockingFailureException e) {
-      log.warn("Failed to lock performance for refresh: performanceId={}", performanceId, e);
+    } catch (DataAccessException e) {
+      log.warn("Failed to refresh ticket counter: performanceId={}", performanceId, e);
       return false;
     } finally {
       counter.unlock(performanceId, token);
