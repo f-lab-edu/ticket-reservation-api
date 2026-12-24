@@ -42,8 +42,13 @@ public class PerformanceLocker {
   }
 
   @Transactional(propagation = Propagation.MANDATORY)
-  public Performance lockSharedAndExpireOverdue(Long performanceId) {
-    return lockSharedThenExpireOverdue(performanceId, performance -> performance);
+  public Performance lockShared(Long performanceId) {
+    return lock(performanceId, () -> performanceRepository.findByIdForShare(performanceId));
+  }
+
+  @Transactional(propagation = Propagation.MANDATORY)
+  public void expireOverdueSkipLocked(Long performanceId) {
+    overdueReservationExpirer.expireOverdueSkipLocked(performanceId, now());
   }
 
   @Transactional(propagation = Propagation.MANDATORY)

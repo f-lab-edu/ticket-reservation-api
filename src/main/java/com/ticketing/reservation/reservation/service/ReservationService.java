@@ -2,11 +2,9 @@ package com.ticketing.reservation.reservation.service;
 
 import com.ticketing.reservation.global.error.BusinessException;
 import com.ticketing.reservation.global.error.ErrorCode;
-import com.ticketing.reservation.global.error.RejectedRequestException;
 import com.ticketing.reservation.performance.domain.Performance;
 import com.ticketing.reservation.performance.repository.PerformanceRepository;
 import com.ticketing.reservation.performance.service.PerformanceLocker;
-import com.ticketing.reservation.performance.service.PerformanceTickets;
 import com.ticketing.reservation.reservation.domain.Reservation;
 import com.ticketing.reservation.reservation.domain.ReservationDetail;
 import com.ticketing.reservation.reservation.domain.ReservationStatus;
@@ -32,7 +30,7 @@ public class ReservationService {
   private final ReservationRepository reservationRepository;
   private final PerformanceRepository performanceRepository;
   private final PerformanceLocker performanceLocker;
-  private final PerformanceTickets tickets;
+  private final ReservationCreator reservationCreator;
   private final ReservationCanceler reservationCanceler;
   private final PaymentCanceler paymentCanceler;
   private final Clock clock;
@@ -41,28 +39,23 @@ public class ReservationService {
       ReservationRepository reservationRepository,
       PerformanceRepository performanceRepository,
       PerformanceLocker performanceLocker,
-      PerformanceTickets tickets,
+      ReservationCreator reservationCreator,
       ReservationCanceler reservationCanceler,
       PaymentCanceler paymentCanceler,
       Clock clock) {
     this.reservationRepository = reservationRepository;
     this.performanceRepository = performanceRepository;
     this.performanceLocker = performanceLocker;
-    this.tickets = tickets;
+    this.reservationCreator = reservationCreator;
     this.reservationCanceler = reservationCanceler;
     this.paymentCanceler = paymentCanceler;
     this.clock = clock;
   }
 
-  @Transactional(noRollbackFor = RejectedRequestException.class)
   public Reservation reserve(Long memberId, Long performanceId, int quantity) {
-    Performance performance = performanceLocker.lockSharedAndExpireOverdue(performanceId);
-    Reservation reservation =
-        Reservation.create(memberId, performance, quantity, LocalDateTime.now(clock));
-    List<Long> ticketIds = tickets.take(performanceId, quantity);
-    Reservation saved = reservationRepository.save(reservation);
-    tickets.assign(saved.getId(), ticketIds);
-    return saved;
+    return reservationCreator
+        .createOrExpireOverdue(memberId, performanceId, quantity)
+        .orElseGet(() -> reservationCreator.create(memberId, performanceId, quantity));
   }
 
   public Reservation cancel(Long memberId, Long reservationId) {
