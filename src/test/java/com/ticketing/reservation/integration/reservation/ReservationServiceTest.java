@@ -8,6 +8,7 @@ import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.assertj.core.api.Assertions.tuple;
 import static org.junit.jupiter.api.Assertions.assertTimeout;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
+import static org.mockito.BDDMockito.willAnswer;
 
 import com.ticketing.reservation.global.error.BusinessException;
 import com.ticketing.reservation.global.error.ErrorCode;
@@ -43,6 +44,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.*;
@@ -54,6 +56,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -73,7 +76,7 @@ class ReservationServiceTest {
   @Autowired private MemberRepository memberRepository;
   @Autowired private PerformanceLocker performanceLocker;
   @Autowired private ReservationCanceler reservationCanceler;
-  @Autowired private ReservationCreator reservationCreator;
+  @MockitoSpyBean private ReservationCreator reservationCreator;
   @Autowired private PaymentCanceler paymentCanceler;
   @Autowired private OverdueReservationExpirer overdueReservationExpirer;
   @Autowired private ReservationExpiryScheduler expiryScheduler;
@@ -635,6 +638,38 @@ class ReservationServiceTest {
     assertThat(storedStatusOf(expired)).isEqualTo(ReservationStatus.EXPIRED);
     assertThat(storedStatusOf(reservation)).isEqualTo(ReservationStatus.PENDING_PAYMENT);
     assertThat(remainingOf(performance)).isZero();
+  }
+
+  @Test
+  @DisplayName("예약 신청이 만료로 복구한 수량을 다른 예약이 먼저 차감해도 초과 판매하지 않는다")
+  void doesNotOversellWhenOtherReservationTakesExpiredQuantityFirst() {
+    // given
+    Performance performance = save(now.minusDays(1), now.plusDays(1), 1, 0);
+    Reservation overdue = saveOverdue(performance, 1);
+    Long otherMemberId = otherMemberId();
+    Reservation[] otherReservation = new Reservation[1];
+    willAnswer(
+            invocation -> {
+              otherReservation[0] =
+                  CompletableFuture.supplyAsync(
+                          () -> reservationService.reserve(otherMemberId, performance.getId(), 1))
+                      .get();
+              return invocation.callRealMethod();
+            })
+        .given(reservationCreator)
+        .create(memberId, performance.getId(), 1);
+
+    // when
+    Throwable thrown =
+        catchThrowable(() -> reservationService.reserve(memberId, performance.getId(), 1));
+
+    // then
+    assertThat(otherReservation[0]).isNotNull();
+    assertThat(storedStatusOf(otherReservation[0])).isEqualTo(ReservationStatus.PENDING_PAYMENT);
+    assertThat(thrown).satisfies(hasErrorCode(ErrorCode.INSUFFICIENT_STOCK));
+    assertThat(storedStatusOf(overdue)).isEqualTo(ReservationStatus.EXPIRED);
+    assertThat(remainingOf(performance)).isZero();
+    assertThat(reservationRepository.count()).isEqualTo(2);
   }
 
   @Test
