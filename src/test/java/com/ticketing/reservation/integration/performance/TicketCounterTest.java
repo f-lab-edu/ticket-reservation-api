@@ -43,7 +43,6 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
-import org.springframework.dao.QueryTimeoutException;
 import org.springframework.data.redis.RedisConnectionFailureException;
 import org.springframework.data.redis.core.ScanOptions;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -497,12 +496,12 @@ class TicketCounterTest {
   }
 
   @Test
-  @DisplayName("잔여 수량 캐시 재집계 재시도 중 DB 예외가 발생하면 다시 재시도한다")
-  void refreshesCountersLaterWhenRetryFailsOnDb() {
+  @DisplayName("잔여 수량 캐시 재집계 재시도 중 예외가 발생하면 다시 재시도한다")
+  void refreshesCountersLaterWhenRetryFails() {
     // given
     Performance performance = saveOnSale(10);
     saveCounter(performance, "4", Duration.ofMinutes(5));
-    willThrow(new QueryTimeoutException("쿼리 타임아웃"))
+    willThrow(new IllegalStateException("예상하지 못한 예외"))
         .given(performanceRepository)
         .findByIdForUpdate(performance.getId());
     ticketCounter.refreshAllOrRetryLater();

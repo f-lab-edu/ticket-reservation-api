@@ -141,17 +141,27 @@ public class TicketCounter {
 
   @EventListener(ApplicationReadyEvent.class)
   public void refreshAllOrRetryLater() {
+    try {
+      if (!refreshAll()) {
+        refreshAllPending.set(true);
+      }
+    } catch (RuntimeException e) {
+      log.warn("Failed to refresh ticket counters", e);
+      refreshAllPending.set(true);
+    }
+  }
+
+  private boolean refreshAll() {
     Optional<Set<Long>> performanceIds = counter.cachedPerformanceIds();
     if (performanceIds.isEmpty()) {
-      refreshAllPending.set(true);
-      return;
+      return false;
     }
     for (Long performanceId : performanceIds.get()) {
       if (!refresh(performanceId)) {
-        refreshAllPending.set(true);
-        return;
+        return false;
       }
     }
+    return true;
   }
 
   @Scheduled(fixedDelay = 1, timeUnit = TimeUnit.SECONDS)
