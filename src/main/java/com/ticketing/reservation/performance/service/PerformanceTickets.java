@@ -3,13 +3,11 @@ package com.ticketing.reservation.performance.service;
 import com.ticketing.reservation.global.error.ErrorCode;
 import com.ticketing.reservation.global.error.RejectedRequestException;
 import com.ticketing.reservation.performance.repository.TicketRepository;
-import com.ticketing.reservation.performance.repository.TicketRepository.FreeCount;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.function.ToIntFunction;
-import java.util.stream.Collectors;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -20,9 +18,11 @@ public class PerformanceTickets {
   private static final int WRITE_BATCH_SIZE = 1000;
 
   private final TicketRepository ticketRepository;
+  private final TicketCounter counter;
 
-  public PerformanceTickets(TicketRepository ticketRepository) {
+  public PerformanceTickets(TicketRepository ticketRepository, TicketCounter counter) {
     this.ticketRepository = ticketRepository;
+    this.counter = counter;
   }
 
   @Transactional
@@ -38,6 +38,7 @@ public class PerformanceTickets {
       List<Long> ids = lockFree(performanceId, from - to);
       expect(inBatches(ids, ticketRepository::delete), from - to, "delete", performanceId);
     }
+    counter.totalChanged(performanceId, from, to);
   }
 
   @Transactional(noRollbackFor = RejectedRequestException.class)
@@ -47,6 +48,7 @@ public class PerformanceTickets {
       throw new RejectedRequestException(
           ErrorCode.INSUFFICIENT_STOCK, Map.of("remainingQuantity", ids.size()));
     }
+    counter.taken(performanceId, quantity);
     return ids;
   }
 
@@ -64,14 +66,6 @@ public class PerformanceTickets {
     return ticketRepository.countFree(performanceId);
   }
 
-  @Transactional(readOnly = true)
-  public Map<Long, Integer> countFreeTickets(Collection<Long> performanceIds) {
-    return ticketRepository.countFreeByPerformanceIds(performanceIds).stream()
-        .collect(
-            Collectors.toMap(
-                FreeCount::getPerformanceId, count -> Math.toIntExact(count.getFreeCount())));
-  }
-
   @Transactional
   public void release(Long performanceId, Collection<Long> reservationIds, int quantity) {
     List<Long> ticketIds = ticketRepository.findIdsByReservationIds(performanceId, reservationIds);
@@ -80,6 +74,7 @@ public class PerformanceTickets {
         quantity,
         "release",
         performanceId);
+    counter.released(performanceId, quantity);
   }
 
   private static int inBatches(List<Long> ids, ToIntFunction<List<Long>> write) {

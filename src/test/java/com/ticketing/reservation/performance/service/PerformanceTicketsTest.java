@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.Mockito.mock;
 
 import com.ticketing.reservation.global.error.ErrorCode;
 import com.ticketing.reservation.global.error.RejectedRequestException;
@@ -28,7 +29,7 @@ class PerformanceTicketsTest {
 
   @BeforeEach
   void setUp() {
-    tickets = new PerformanceTickets(ticketRepository);
+    tickets = new PerformanceTickets(ticketRepository, mock(TicketCounter.class));
   }
 
   @Test
